@@ -3,7 +3,10 @@ import { Type } from 'class-transformer';
 import { IsDateString, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 export class QuerySalesDto {
-  @ApiPropertyOptional({ description: 'Filter by calendar day (YYYY-MM-DD)', example: '2026-09-19' })
+  @ApiPropertyOptional({
+    description: 'Filter by calendar day (YYYY-MM-DD)',
+    example: '2026-09-19',
+  })
   @IsOptional()
   @IsDateString()
   date?: string;

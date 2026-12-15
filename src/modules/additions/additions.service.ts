@@ -7,6 +7,7 @@ import { CreateAdditionDto } from './dto/create-addition.dto';
 import { QueryAdditionsDto } from './dto/query-additions.dto';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
+import { clampClientTimestamp } from '@shared/utils/client-timestamp';
 
 @Injectable()
 export class AdditionsService extends TenantScopedBaseService<Addition> {
@@ -46,7 +47,7 @@ export class AdditionsService extends TenantScopedBaseService<Addition> {
       serverName: dto.serverName ?? null,
       cashierId,
       total: dto.total,
-      printedAt: new Date(dto.printedAt),
+      printedAt: clampClientTimestamp(dto.printedAt),
       items: dto.items.map((item) => ({
         menuItemId: item.menuItemId ?? null,
         name: item.name,
@@ -84,9 +85,14 @@ export class AdditionsService extends TenantScopedBaseService<Addition> {
     };
   }
 
+  /**
+   * withDeleted: an addition replayed from the offline queue after its
+   * virtual table was closed (paid/cleared) is still a real printed bill.
+   */
   private async assertTableBelongsToRestaurant(tableId: string): Promise<void> {
     const table = await this.tableRepository.findOne({
       where: { id: tableId, restaurantId: this.tenantContext.getRestaurantIdOrThrow() },
+      withDeleted: true,
     });
 
     if (!table) {

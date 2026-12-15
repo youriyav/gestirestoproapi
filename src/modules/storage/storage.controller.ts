@@ -6,7 +6,12 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  NotFoundException,
+  StreamableFile,
 } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Restaurant } from '@modules/restaurants/entities/restaurant.entity';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery, ApiBearerAuth } from '@nestjs/swagger';
 import { MinioService } from './minio.service';
 import { JwtAuthGuard } from '@modules/auth/guards/jwt-auth.guard';
@@ -21,7 +26,36 @@ export class StorageController {
   constructor(
     private readonly minioService: MinioService,
     private readonly tenantContext: TenantContextService,
+    @InjectRepository(Restaurant)
+    private readonly restaurantRepository: Repository<Restaurant>,
   ) {}
+
+  /**
+   * Logo du restaurant de l'utilisateur connecté, servi par l'API : le mobile
+   * l'imprime en tête du ticket client. Passer par l'API évite de dépendre de
+   * l'URL MinIO enregistrée (ex. http://localhost:9000/…, injoignable depuis
+   * un téléphone).
+   * GET /storage/restaurant-logo
+   */
+  @Get('restaurant-logo')
+  @ApiOperation({ summary: 'Logo du restaurant connecté (image)' })
+  @ApiResponse({ status: 200, description: 'Image du logo' })
+  @ApiResponse({ status: 404, description: "Le restaurant n'a pas de logo" })
+  async getRestaurantLogo(): Promise<StreamableFile> {
+    const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
+    const restaurant = await this.restaurantRepository.findOne({
+      where: { id: restaurantId },
+      select: { id: true, logoObjectKey: true },
+    });
+    if (!restaurant?.logoObjectKey) {
+      throw new NotFoundException({
+        code: 'LOGO_NOT_FOUND',
+        message: "Ce restaurant n'a pas de logo",
+      });
+    }
+    const stream = await this.minioService.getFile(restaurantId, restaurant.logoObjectKey);
+    return new StreamableFile(stream);
+  }
 
   /**
    * Get presigned URL for file download

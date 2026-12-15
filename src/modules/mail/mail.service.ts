@@ -165,6 +165,29 @@ export class MailService {
   }
 
   /**
+   * Enqueue a low-stock alert for a stock item that just crossed below its
+   * alert threshold (see StockService.applyMovement).
+   */
+  async sendLowStockAlert(
+    email: string,
+    params: { itemName: string; quantityOnHand: number; unit: string; alertThreshold: number },
+  ): Promise<void> {
+    await this.enqueueMail({
+      to: email,
+      subject: `Alerte stock bas — ${params.itemName}`,
+      template: 'low-stock-alert',
+      params: {
+        itemName: params.itemName,
+        quantityOnHand: String(params.quantityOnHand),
+        unit: params.unit,
+        alertThreshold: String(params.alertThreshold),
+      },
+    });
+
+    this.logger.log(`Low-stock alert queued for ${email} (${params.itemName})`);
+  }
+
+  /**
    * Get queue health status
    * @returns Queue metrics for monitoring
    */

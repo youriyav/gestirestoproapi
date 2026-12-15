@@ -1,0 +1,10 @@
+# Dépendances et builds locaux : réinstallés / recompilés dans l'image (Linux)
+node_modules
+dist
+coverage
+# Secrets : passés par docker-compose (.env à la racine de ZOYA), jamais dans l'image
+.env
+.env.*
+.git
+.gitignore
+*.md

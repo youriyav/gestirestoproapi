@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
+  IsEnum,
   IsISO8601,
   IsInt,
   IsNotEmpty,
@@ -13,6 +14,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { CreateSaleItemDto } from './create-sale-item.dto';
+import { PAYMENT_METHOD } from '@shared/enums/payment-method';
 
 export class CreateSaleDto {
   @ApiProperty({
@@ -39,6 +41,12 @@ export class CreateSaleDto {
   @IsOptional()
   @IsString()
   serverName?: string;
+
+  // Optional: older app versions (and sales queued offline by them) don't send it.
+  @ApiPropertyOptional({ enum: PAYMENT_METHOD, description: 'How the sale was paid' })
+  @IsOptional()
+  @IsEnum(PAYMENT_METHOD)
+  paymentMethod?: PAYMENT_METHOD;
 
   @ApiProperty({ description: 'Total amount (FCFA)', example: 23000 })
   @IsInt()

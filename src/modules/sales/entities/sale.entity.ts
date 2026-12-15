@@ -4,11 +4,12 @@ import { Restaurant } from '../../restaurants/entities/restaurant.entity';
 import { Table } from '../../tables/entities/table.entity';
 import { User } from '../../users/users.entity';
 import { SaleItem } from './sale-item.entity';
+import { PAYMENT_METHOD } from '@shared/enums/payment-method';
 
 /**
- * A sale, recorded when the cashier prints the addition — a snapshot of the
- * order at that moment (table, items, total), independent from the later
- * "Encaisser" (payment) step. clientId is generated on the mobile app and is
+ * A sale, recorded when the cashier confirms payment ("Encaisser") — a
+ * snapshot of the order at that moment (table, items, total, payment
+ * method). clientId is generated on the mobile app and is
  * the idempotency key: the mobile offline queue may retry the same sale
  * after a failed send, and the soft-delete-aware unique index below on
  * (restaurantId, clientId) guarantees that never creates a duplicate.
@@ -48,6 +49,10 @@ export class Sale extends BaseEntity {
 
   @Column({ type: 'int' })
   total: number;
+
+  // Null for sales recorded before the payment method was sent.
+  @Column({ name: 'payment_method', type: 'varchar', nullable: true })
+  paymentMethod?: PAYMENT_METHOD | null;
 
   @Column({ name: 'printed_at', type: 'timestamp' })
   printedAt: Date;

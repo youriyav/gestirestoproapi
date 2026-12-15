@@ -36,4 +36,20 @@ export class Table extends BaseEntity {
   @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'assigned_staff_id' })
   assignedStaff?: User | null;
+
+  /**
+   * Created from the till (a second customer on a real table, or a counter /
+   * take-away ticket), not by the owner — closed (soft-deleted) as soon as it
+   * is paid or cleared.
+   */
+  @Column({ name: 'is_virtual', type: 'boolean', default: false })
+  isVirtual: boolean;
+
+  /** The real table a virtual one was split from (null: standalone virtual table). */
+  @Column({ name: 'parent_table_id', type: 'uuid', nullable: true })
+  parentTableId?: string | null;
+
+  @ManyToOne(() => Table, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'parent_table_id' })
+  parentTable?: Table | null;
 }

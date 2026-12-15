@@ -1,4 +1,9 @@
-import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from './users.entity';
@@ -33,7 +38,7 @@ function stripSensitive(user: User): Partial<User> {
   return result;
 }
 
-function generateAccessCode(): string {
+export function generateAccessCode(): string {
   return crypto.randomInt(0, 10000).toString().padStart(4, '0');
 }
 
@@ -63,6 +68,18 @@ export class UsersService extends TenantScopedBaseService<User> {
   }
 
   async create(createUserDto: CreateUserDto): Promise<Partial<User>> {
+    // Phone is globally unique (UQ_users_phone, needed by phone+code mobile
+    // login) — same up-front check as update(), for a clear 409 instead of
+    // a DB error.
+    if (createUserDto.phone) {
+      const phoneTaken = await this.userRepository.findOne({
+        where: { phone: createUserDto.phone },
+      });
+      if (phoneTaken) {
+        throw new ConflictException('Ce numéro est déjà utilisé.');
+      }
+    }
+
     const isMobilePinRole = createUserDto.role && MOBILE_PIN_ROLES.includes(createUserDto.role);
 
     let email = createUserDto.email;
@@ -89,7 +106,9 @@ export class UsersService extends TenantScopedBaseService<User> {
     // code, generated here rather than chosen by the admin. `password` still
     // gets a value to satisfy the column's NOT NULL constraint, but it's a
     // random, undisclosed string — never usable for an actual login.
-    const password = isMobilePinRole ? crypto.randomBytes(24).toString('hex') : createUserDto.password;
+    const password = isMobilePinRole
+      ? crypto.randomBytes(24).toString('hex')
+      : createUserDto.password;
     const hasAccessCode = createUserDto.role && ACCESS_CODE_ROLES.includes(createUserDto.role);
     const accessCode = hasAccessCode ? generateAccessCode() : undefined;
     const hashedPassword = await bcrypt.hash(password as string, 10);
@@ -146,6 +165,25 @@ export class UsersService extends TenantScopedBaseService<User> {
 
       if (existingUser && existingUser.id !== id) {
         throw new ConflictException(`User with email ${updateUserDto.email} already exists`);
+      }
+    }
+
+    // Phone is globally unique too (UQ_users_phone, needed by phone+code
+    // mobile login) — check up front for a clear 409 instead of a DB error.
+    if (updateUserDto.phone && updateUserDto.phone !== user.phone) {
+      const existingUser = await this.userRepository.findOne({
+        where: { phone: updateUserDto.phone },
+      });
+
+      if (existingUser && existingUser.id !== id) {
+        throw new ConflictException('Ce numéro est déjà utilisé.');
+      }
+    }
+
+    if (updateUserDto.accessCode !== undefined) {
+      const role = updateUserDto.role ?? user.role;
+      if (!role || !ACCESS_CODE_ROLES.includes(role)) {
+        throw new BadRequestException("Ce rôle n'utilise pas de code d'accès.");
       }
     }
 

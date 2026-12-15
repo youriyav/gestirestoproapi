@@ -1,10 +1,16 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { EmplacementsService } from './emplacements.service';
 import { Emplacement } from './entities/emplacement.entity';
 import { Table } from '../tables/entities/table.entity';
+import { Menu } from '../menu/entities/menu.entity';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 
 type MockRepository<T = any> = Partial<Record<keyof Repository<T>, jest.Mock>>;
@@ -27,6 +33,7 @@ describe('EmplacementsService', () => {
   let service: EmplacementsService;
   let emplacementRepository: MockRepository<Emplacement>;
   let tableRepository: MockRepository<Table>;
+  let menuRepository: MockRepository<Menu>;
   let tenantContext: jest.Mocked<Pick<TenantContextService, 'getRestaurantIdOrThrow'>>;
 
   beforeEach(async () => {
@@ -37,6 +44,7 @@ describe('EmplacementsService', () => {
         EmplacementsService,
         { provide: getRepositoryToken(Emplacement), useValue: createMockRepository() },
         { provide: getRepositoryToken(Table), useValue: createMockRepository() },
+        { provide: getRepositoryToken(Menu), useValue: createMockRepository() },
         { provide: TenantContextService, useValue: tenantContext },
       ],
     }).compile();
@@ -44,10 +52,45 @@ describe('EmplacementsService', () => {
     service = module.get<EmplacementsService>(EmplacementsService);
     emplacementRepository = module.get(getRepositoryToken(Emplacement));
     tableRepository = module.get(getRepositoryToken(Table));
+    menuRepository = module.get(getRepositoryToken(Menu));
   });
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('menu assignment', () => {
+    it("rejects a menuId that isn't one of the caller restaurant's menus", async () => {
+      emplacementRepository.findOne!.mockResolvedValue(null); // no name clash
+      menuRepository.findOne!.mockResolvedValue(null);
+
+      await expect(
+        service.create({ name: 'Salon VIP', menuId: 'other-restaurant-menu' } as never),
+      ).rejects.toThrow(BadRequestException);
+      expect(menuRepository.findOne).toHaveBeenCalledWith({
+        where: { id: 'other-restaurant-menu', restaurantId: RESTAURANT_A },
+      });
+      expect(emplacementRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("accepts one of the caller restaurant's menus", async () => {
+      emplacementRepository.findOne!.mockResolvedValue(null);
+      menuRepository.findOne!.mockResolvedValue({ id: 'menu-vip', restaurantId: RESTAURANT_A });
+      emplacementRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+
+      const result = await service.create({ name: 'Salon VIP', menuId: 'menu-vip' } as never);
+
+      expect(result).toMatchObject({ name: 'Salon VIP', menuId: 'menu-vip', restaurantId: RESTAURANT_A });
+    });
+
+    it('does not look up a menu when none is given (room uses the default menu)', async () => {
+      emplacementRepository.findOne!.mockResolvedValue(null);
+      emplacementRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+
+      await service.create({ name: 'Terrasse' } as never);
+
+      expect(menuRepository.findOne).not.toHaveBeenCalled();
+    });
   });
 
   describe('findAll', () => {

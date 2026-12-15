@@ -16,9 +16,12 @@ import { TablesService } from './tables.service';
 import { CreateTableDto } from './dto/create-table.dto';
 import { UpdateTableDto } from './dto/update-table.dto';
 import { AddTableOrderItemDto } from './dto/add-table-order-item.dto';
+import { CreateVirtualTableDto } from './dto/create-virtual-table.dto';
 import { Table } from './entities/table.entity';
 import { TableOrderItem } from './entities/table-order-item.entity';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
+import { User } from '@modules/auth/decorators/user.decorator';
+import { User as UserEntity } from '@modules/users/users.entity';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { ApiResponse as CustomApiResponse } from '@shared/types';
 
@@ -53,6 +56,25 @@ export class TablesController {
     return { success: true, data: table };
   }
 
+  @Post('virtual')
+  @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary:
+      'Open a virtual table: a second customer on a real table (parentTableId) or a standalone ticket',
+  })
+  @ApiResponse({ status: 201, description: 'The virtual table has been created, occupied.' })
+  @ApiResponse({ status: 400, description: 'Emplacement not found in this restaurant.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 404, description: 'Parent table not found.' })
+  async createVirtual(
+    @Body() createVirtualTableDto: CreateVirtualTableDto,
+  ): Promise<CustomApiResponse<Table>> {
+    const table = await this.tablesService.createVirtual(createVirtualTableDto);
+    return { success: true, data: table };
+  }
+
   @Post(':id/order-items')
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
@@ -60,13 +82,19 @@ export class TablesController {
   @ApiOperation({ summary: "Add a dish to a table's in-progress order" })
   @ApiParam({ name: 'id', description: 'Table ID (UUID)' })
   @ApiResponse({ status: 201, description: 'The order item has been recorded.' })
+  @ApiResponse({
+    status: 400,
+    description: "Dish not in the table's menu, or off-menu line without a price.",
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Off-menu line sent by a server (cashier only).' })
   @ApiResponse({ status: 404, description: 'Table not found.' })
   async addOrderItem(
     @Param('id') id: string,
     @Body() addTableOrderItemDto: AddTableOrderItemDto,
+    @User() user: Partial<UserEntity>,
   ): Promise<CustomApiResponse<TableOrderItem>> {
-    const item = await this.tablesService.addOrderItem(id, addTableOrderItemDto);
+    const item = await this.tablesService.addOrderItem(id, addTableOrderItemDto, user.role!);
     return { success: true, data: item };
   }
 

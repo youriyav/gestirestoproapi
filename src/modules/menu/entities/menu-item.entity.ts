@@ -2,6 +2,9 @@ import { Column, Entity, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../../shared/entities/base.entity';
 import { MenuCategory } from './menu-category.entity';
 import { Restaurant } from '../../restaurants/entities/restaurant.entity';
+import { StockItem } from '../../stock/entities/stock-item.entity';
+import { Department } from '../../departments/entities/department.entity';
+import { decimalTransformer } from '../../../shared/utils/decimal.transformer';
 
 @Entity({ name: 'menu_items' })
 export class MenuItem extends BaseEntity {
@@ -24,8 +27,8 @@ export class MenuItem extends BaseEntity {
   @JoinColumn({ name: 'restaurant_id' })
   restaurant: Restaurant;
 
-  @Column({ type: 'int' })
-  price: number;
+  // No price/availability here: a dish's price and availability depend on
+  // the menu it's sold in — see MenuEntry.
 
   @Column({ nullable: true })
   unit?: string;
@@ -39,9 +42,33 @@ export class MenuItem extends BaseEntity {
   @Column({ name: 'image_object_key', nullable: true })
   imageObjectKey?: string;
 
-  @Column({ default: true })
-  isAvailable: boolean;
-
   @Column({ type: 'int', default: 0 })
   order: number;
+
+  // Exception to its category's department; null = same as the category.
+  @Column({ name: 'department_id', type: 'uuid', nullable: true })
+  departmentId?: string | null;
+
+  @ManyToOne(() => Department, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'department_id' })
+  department?: Department | null;
+
+  // Simple stock tracking: at most one stock item per dish, no
+  // multi-ingredient recipes. Null stockItemId = not tracked, a normal case.
+  @Column({ name: 'stock_item_id', type: 'uuid', nullable: true })
+  stockItemId?: string | null;
+
+  @ManyToOne(() => StockItem, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'stock_item_id' })
+  stockItem?: StockItem | null;
+
+  @Column({
+    name: 'stock_quantity_per_sale',
+    type: 'decimal',
+    precision: 12,
+    scale: 3,
+    default: 1,
+    transformer: decimalTransformer,
+  })
+  stockQuantityPerSale: number;
 }

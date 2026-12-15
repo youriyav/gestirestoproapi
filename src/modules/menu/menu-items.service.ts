@@ -8,7 +8,19 @@ import { UpdateMenuItemDto } from './dto/update-menu-item.dto';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { MinioService } from '@modules/storage/minio.service';
+import { StockService } from '@modules/stock/stock.service';
 import { MENU_IMAGE_UPLOAD_PATH } from './menu.constants';
+import { CatalogPrice, MenuPlacement, MenusService } from './menus.service';
+import { DepartmentsService } from '@modules/departments/departments.service';
+
+/**
+ * A dish as returned by the dish API: catalog fields, plus — read-only — its
+ * price/availability in the default menu (see MenusService.findCatalogPrices).
+ * Prices are set per menu through the menus API.
+ */
+export type CatalogMenuItem = MenuItem & CatalogPrice;
+
+const NOT_IN_ANY_MENU: CatalogPrice = { price: 0, isAvailable: false };
 
 @Injectable()
 export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
@@ -20,49 +32,32 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     @InjectRepository(MenuCategory)
     private readonly categoryRepository: Repository<MenuCategory>,
     private readonly minioService: MinioService,
+    private readonly stockService: StockService,
+    private readonly menusService: MenusService,
+    private readonly departmentsService: DepartmentsService,
     tenantContext: TenantContextService,
   ) {
     super(itemRepository, tenantContext);
   }
 
+  async findAllAdmin(): Promise<CatalogMenuItem[]> {
+    const [items, prices] = await Promise.all([
+      this.findAllScoped(undefined, { relations: ['category'], order: { order: 'ASC' } }),
+      this.menusService.findCatalogPrices(),
+    ]);
+    return items.map((item) => ({ ...item, ...(prices.get(item.id) ?? NOT_IN_ANY_MENU) }));
+  }
+
+  async findOne(id: string): Promise<CatalogMenuItem> {
+    return this.findCatalogItemOrFail(id);
+  }
+
   /**
-   * PUBLIC, scoped via SlugTenantResolverGuard (which resolves the tenant from
-   * the URL slug and populates the same CLS store TenantContextGuard would).
-   * Used exclusively by PublicMenuController's /r/:slug/menu/items route.
+   * Creates the dish and puts it in `menus` (each at its own price). The
+   * deprecated `price` / `isAvailable` (older apps) put it in the default
+   * menu instead; with neither, the dish is in no menu yet.
    */
-  async findPublicScoped(params: { category?: string; search?: string }): Promise<MenuItem[]> {
-    const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
-    const qb = this.itemRepository
-      .createQueryBuilder('item')
-      .leftJoinAndSelect('item.category', 'category')
-      .where('item.isAvailable = :isAvailable', { isAvailable: true })
-      .andWhere('item.restaurantId = :restaurantId', { restaurantId });
-
-    if (params.category) {
-      qb.andWhere('category.slug = :slug', { slug: params.category });
-    }
-
-    if (params.search) {
-      qb.andWhere('item.name ILIKE :search', { search: `%${params.search}%` });
-    }
-
-    qb.orderBy('category.order', 'ASC').addOrderBy('item.order', 'ASC');
-
-    return qb.getMany();
-  }
-
-  async findAllAdmin(): Promise<MenuItem[]> {
-    return this.findAllScoped(undefined, {
-      relations: ['category'],
-      order: { order: 'ASC' },
-    });
-  }
-
-  async findOne(id: string): Promise<MenuItem> {
-    return this.findWithCategoryOrFail(id);
-  }
-
-  async create(createMenuItemDto: CreateMenuItemDto): Promise<MenuItem> {
+  async create(createMenuItemDto: CreateMenuItemDto): Promise<CatalogMenuItem> {
     const category = await this.categoryRepository.findOne({
       where: {
         id: createMenuItemDto.categoryId,
@@ -74,11 +69,30 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       throw new NotFoundException(`Category with ID ${createMenuItemDto.categoryId} not found`);
     }
 
-    const saved = await this.saveScoped(createMenuItemDto);
-    return this.findWithCategoryOrFail(saved.id);
+    if (createMenuItemDto.stockItemId) {
+      await this.stockService.findOneScopedOrFail(createMenuItemDto.stockItemId);
+    }
+    if (createMenuItemDto.departmentId) {
+      await this.departmentsService.assertBelongsToRestaurant(createMenuItemDto.departmentId);
+    }
+
+    const { menus, price, isAvailable, ...catalog } = createMenuItemDto;
+    // Menus are checked before the dish exists, so a bad menu id leaves nothing behind.
+    if (menus) {
+      await this.menusService.assertMenusExist(menus.map((placement) => placement.menuId));
+    }
+    const placements: MenuPlacement[] =
+      menus ??
+      (price !== undefined
+        ? [{ menuId: (await this.menusService.getOrCreateDefault()).id, price, isAvailable }]
+        : []);
+
+    const saved = await this.saveScoped(catalog);
+    await this.menusService.placeNewItem(saved, placements);
+    return this.findCatalogItemOrFail(saved.id);
   }
 
-  async update(id: string, updateMenuItemDto: UpdateMenuItemDto): Promise<MenuItem> {
+  async update(id: string, updateMenuItemDto: UpdateMenuItemDto): Promise<CatalogMenuItem> {
     const item = await this.findWithCategoryOrFail(id);
 
     if (updateMenuItemDto.categoryId && updateMenuItemDto.categoryId !== item.categoryId) {
@@ -94,7 +108,34 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       }
     }
 
-    return this.updateScoped(id, updateMenuItemDto).then(() => this.findWithCategoryOrFail(id));
+    // Without this, a menu item could reference another restaurant's stock
+    // item by guessing a UUID — findOneScopedOrFail 404s if it's not this
+    // tenant's. Skipped when the field is absent or explicitly cleared.
+    if (updateMenuItemDto.stockItemId) {
+      await this.stockService.findOneScopedOrFail(updateMenuItemDto.stockItemId);
+    }
+    // Same for a department: never another restaurant's. null clears it.
+    if (updateMenuItemDto.departmentId) {
+      await this.departmentsService.assertBelongsToRestaurant(updateMenuItemDto.departmentId);
+    }
+
+    const { price, isAvailable, ...catalog } = updateMenuItemDto;
+    if (Object.keys(catalog).length > 0) {
+      await this.updateScoped(id, catalog);
+    }
+    const categoryId = catalog.categoryId ?? item.categoryId;
+    if (categoryId !== item.categoryId) {
+      // Keep "a dish in a menu has its category in that menu".
+      await this.menusService.linkCategoryWhereItemIs(id, categoryId);
+    }
+    if (price !== undefined || isAvailable !== undefined) {
+      // Deprecated shortcut (older apps): applies to the default menu.
+      await this.menusService.setDefaultMenuValues(
+        { id, categoryId, order: catalog.order ?? item.order },
+        { price, isAvailable },
+      );
+    }
+    return this.findCatalogItemOrFail(id);
   }
 
   async remove(id: string): Promise<void> {
@@ -107,7 +148,7 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     await this.softDeleteScoped(id);
   }
 
-  async uploadImage(id: string, file: Express.Multer.File): Promise<MenuItem> {
+  async uploadImage(id: string, file: Express.Multer.File): Promise<CatalogMenuItem> {
     const item = await this.findWithCategoryOrFail(id);
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
 
@@ -120,7 +161,15 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     item.imageUrl = result.url;
     item.imageObjectKey = result.objectKey;
     await this.itemRepository.save(item);
-    return this.findWithCategoryOrFail(id);
+    return this.findCatalogItemOrFail(id);
+  }
+
+  private async findCatalogItemOrFail(id: string): Promise<CatalogMenuItem> {
+    const [item, prices] = await Promise.all([
+      this.findWithCategoryOrFail(id),
+      this.menusService.findCatalogPrices([id]),
+    ]);
+    return { ...item, ...(prices.get(id) ?? NOT_IN_ANY_MENU) };
   }
 
   /**

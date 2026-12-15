@@ -1,5 +1,7 @@
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { normalizeLineName } from '@shared/utils/line-name';
 
 export class CreateSaleItemDto {
   @ApiPropertyOptional({ description: 'Menu item ID this line was ordered from, if still known' })
@@ -8,6 +10,7 @@ export class CreateSaleItemDto {
   menuItemId?: string;
 
   @ApiProperty({ description: 'Item name, snapshotted at print time', example: 'Tawouk' })
+  @Transform(normalizeLineName)
   @IsNotEmpty()
   @IsString()
   name: string;
@@ -21,4 +24,12 @@ export class CreateSaleItemDto {
   @IsInt()
   @Min(1)
   quantity: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Off-menu lines only: department picked by the cashier. A menu dish's department is resolved server-side.",
+  })
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string;
 }

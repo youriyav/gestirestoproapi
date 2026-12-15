@@ -12,6 +12,10 @@ import { RestaurantsService } from '@modules/restaurants/restaurants.service';
 import { User } from '@modules/users/users.entity';
 import { MenuCategory } from '@modules/menu/entities/menu-category.entity';
 import { MenuItem } from '@modules/menu/entities/menu-item.entity';
+import { Menu } from '@modules/menu/entities/menu.entity';
+import { MenuEntry } from '@modules/menu/entities/menu-entry.entity';
+import { Emplacement } from '@modules/emplacements/entities/emplacement.entity';
+import { MenusController } from '@modules/menu/menus.controller';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { CROSS_TENANT_KEY } from '@shared/tenant-context';
 import { ROLES_KEY } from '@modules/auth/decorators/roles.decorator';
@@ -47,6 +51,9 @@ describe('Tenant isolation (e2e)', () => {
   let userRepo: Repository<User>;
   let categoryRepo: Repository<MenuCategory>;
   let itemRepo: Repository<MenuItem>;
+  let menuRepo: Repository<Menu>;
+  let entryRepo: Repository<MenuEntry>;
+  let emplacementRepo: Repository<Emplacement>;
   let restaurantsService: RestaurantsService;
 
   let restaurantA: Restaurant;
@@ -57,6 +64,7 @@ describe('Tenant isolation (e2e)', () => {
   let categoryB: MenuCategory;
   let itemA: MenuItem;
   let itemB: MenuItem;
+  let menuB: Menu;
   let ownerAToken: string;
 
   const PASSWORD = 'Test-Password-123!';
@@ -76,6 +84,9 @@ describe('Tenant isolation (e2e)', () => {
     userRepo = moduleFixture.get(getRepositoryToken(User));
     categoryRepo = moduleFixture.get(getRepositoryToken(MenuCategory));
     itemRepo = moduleFixture.get(getRepositoryToken(MenuItem));
+    menuRepo = moduleFixture.get(getRepositoryToken(Menu));
+    entryRepo = moduleFixture.get(getRepositoryToken(MenuEntry));
+    emplacementRepo = moduleFixture.get(getRepositoryToken(Emplacement));
     restaurantsService = moduleFixture.get(RestaurantsService);
 
     // 1. Two active restaurants + one suspended one, created via the service
@@ -148,7 +159,6 @@ describe('Tenant isolation (e2e)', () => {
         name: 'Coca A',
         categoryId: categoryA.id,
         restaurantId: restaurantA.id,
-        price: 500,
       }),
     );
     itemB = await itemRepo.save(
@@ -156,8 +166,13 @@ describe('Tenant isolation (e2e)', () => {
         name: 'Coca B',
         categoryId: categoryB.id,
         restaurantId: restaurantB.id,
-        price: 500,
       }),
+    );
+
+    // 5. A menu for B (A's default menu is created on first use, through
+    // the API, by the tests themselves).
+    menuB = await menuRepo.save(
+      menuRepo.create({ name: 'Menu B', isDefault: true, restaurantId: restaurantB.id }),
     );
   }, 30000);
 
@@ -176,6 +191,9 @@ describe('Tenant isolation (e2e)', () => {
       const restaurantIds = restaurants.map((r) => r.id);
 
       if (restaurantIds.length) {
+        await emplacementRepo.delete({ restaurantId: In(restaurantIds) });
+        await entryRepo.delete({ restaurantId: In(restaurantIds) });
+        await menuRepo.delete({ restaurantId: In(restaurantIds) });
         await itemRepo.delete({ restaurantId: In(restaurantIds) });
         await categoryRepo.delete({ restaurantId: In(restaurantIds) });
         await userRepo.delete({ restaurantId: In(restaurantIds) });
@@ -257,6 +275,81 @@ describe('Tenant isolation (e2e)', () => {
         .set('Authorization', `Bearer ${ownerAToken}`)
         .send({ name: 'Sneaky item', categoryId: categoryB.id, price: 100 })
         .expect(404);
+    });
+  });
+
+  describe('menus (per-room price lists)', () => {
+    it("lists only A's own menus, never B's", async () => {
+      const res = await request(app.getHttpServer())
+        .get('/menus')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .expect(200);
+
+      const menus = body<Menu[]>(res).data;
+      expect(menus.length).toBeGreaterThan(0);
+      expect(menus.every((m) => m.restaurantId === restaurantA.id)).toBe(true);
+      expect(menus.map((m) => m.id)).not.toContain(menuB.id);
+    });
+
+    it("404s reading or updating B's menu by its real ID", async () => {
+      await request(app.getHttpServer())
+        .get(`/menus/${menuB.id}/entries`)
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .expect(404);
+      await request(app.getHttpServer())
+        .patch(`/menus/${menuB.id}`)
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .send({ name: 'Hijacked' })
+        .expect(404);
+    });
+
+    it("rejects putting B's dish into A's menu by guessing its ID", async () => {
+      const menus = body<Menu[]>(
+        await request(app.getHttpServer())
+          .get('/menus')
+          .set('Authorization', `Bearer ${ownerAToken}`),
+      ).data;
+
+      await request(app.getHttpServer())
+        .put(`/menus/${menus[0].id}/entries`)
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .send({ entries: [{ menuItemId: itemB.id, price: 1 }] })
+        .expect(404);
+    });
+
+    it("rejects showing B's category in A's menu by guessing its ID", async () => {
+      const menus = body<Menu[]>(
+        await request(app.getHttpServer())
+          .get('/menus')
+          .set('Authorization', `Bearer ${ownerAToken}`),
+      ).data;
+
+      await request(app.getHttpServer())
+        .put(`/menus/${menus[0].id}/categories`)
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .send({ categoryIds: [categoryB.id] })
+        .expect(404);
+    });
+
+    it("rejects pointing A's room at B's menu", async () => {
+      await request(app.getHttpServer())
+        .post('/emplacements')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .send({ name: 'E2E Salon', menuId: menuB.id })
+        .expect(400);
+    });
+
+    it("rejects creating a dish placed in B's menu, and leaves no dish behind", async () => {
+      await request(app.getHttpServer())
+        .post('/menu/items')
+        .set('Authorization', `Bearer ${ownerAToken}`)
+        .send({
+          name: 'Sneaky placement',
+          categoryId: categoryA.id,
+          menus: [{ menuId: menuB.id, price: 1 }],
+        })
+        .expect(404);
+      expect(await itemRepo.count({ where: { name: 'Sneaky placement' } })).toBe(0);
     });
   });
 
@@ -352,6 +445,7 @@ describe('Tenant isolation (e2e)', () => {
         [
           'findAll',
           'findOne',
+          'findEmplacements',
           'create',
           'update',
           'remove',
@@ -363,6 +457,10 @@ describe('Tenant isolation (e2e)', () => {
       [PublicMenuController, ['findCategories', 'findItems']],
       [MenuCategoriesController, ['findAll', 'create', 'update', 'remove']],
       [MenuItemsController, ['findAllAdmin', 'create', 'update', 'remove', 'uploadImage']],
+      [
+        MenusController,
+        ['findAll', 'create', 'update', 'remove', 'findEntries', 'upsertEntries', 'removeEntry'],
+      ],
       [
         UsersController,
         ['create', 'findAll', 'findAllAcrossAllRestaurants', 'findOne', 'update', 'remove'],
@@ -418,6 +516,7 @@ describe('Tenant isolation (e2e)', () => {
         [
           'RestaurantsController.findAll',
           'RestaurantsController.findOne',
+          'RestaurantsController.findEmplacements',
           'RestaurantsController.create',
           'RestaurantsController.update',
           'RestaurantsController.remove',

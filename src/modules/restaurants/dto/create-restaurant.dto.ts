@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsEnum, IsNotEmpty, IsOptional, IsString, Matches, ValidateNested } from 'class-validator';
 import { RESTAURANT_PLAN, RESTAURANT_STATUS } from '../entities/restaurant.entity';
+import { CreateRestaurantOwnerDto } from './create-restaurant-owner.dto';
 
 export class CreateRestaurantDto {
   @ApiProperty({ description: 'Restaurant display name', example: 'Le Bangui Chic' })
@@ -49,4 +51,12 @@ export class CreateRestaurantDto {
   @IsOptional()
   @IsEnum(RESTAURANT_STATUS)
   status?: RESTAURANT_STATUS;
+
+  @ApiProperty({
+    type: CreateRestaurantOwnerDto,
+    description: 'Owner account, created in the same transaction as the restaurant',
+  })
+  @ValidateNested()
+  @Type(() => CreateRestaurantOwnerDto)
+  owner: CreateRestaurantOwnerDto;
 }

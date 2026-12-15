@@ -4,7 +4,10 @@ import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { RestaurantsService } from './restaurants.service';
 import { ApiResponse as CustomApiResponse } from '@shared/types';
 import { Public } from '@shared/tenant-context';
-import { PublicRestaurantResponse, toPublicRestaurantResponse } from './dto/public-restaurant.response';
+import {
+  PublicRestaurantResponse,
+  toPublicRestaurantResponse,
+} from './dto/public-restaurant.response';
 
 /**
  * Public, unauthenticated restaurant info — scanned via QR code alongside
@@ -21,7 +24,7 @@ export class PublicRestaurantController {
 
   @Get(':slug')
   @Header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
-  @ApiOperation({ summary: 'Get a restaurant\'s public info by slug (name, address, phone, hours)' })
+  @ApiOperation({ summary: "Get a restaurant's public info by slug (name, address, phone, hours)" })
   @ApiParam({ name: 'slug', description: 'Restaurant slug' })
   @ApiResponse({ status: 200, description: 'Return the restaurant public info.' })
   @ApiResponse({ status: 404, description: 'Restaurant not found or not active.' })

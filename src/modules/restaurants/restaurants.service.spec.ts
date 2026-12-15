@@ -1,10 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
+import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { RestaurantsService } from './restaurants.service';
 import { Restaurant, RESTAURANT_PLAN, RESTAURANT_STATUS } from './entities/restaurant.entity';
 import { MinioService } from '@modules/storage/minio.service';
+import { DepartmentsService } from '@modules/departments/departments.service';
+import { User } from '@modules/users/users.entity';
+import { USER_ROLES } from '@shared/enums/user-roles';
 import { RESTAURANT_LOGO_UPLOAD_PATH } from './restaurants.constants';
 
 type MockRepository<T = any> = Partial<Record<keyof Repository<T>, jest.Mock>>;
@@ -23,13 +26,30 @@ describe('RestaurantsService', () => {
   let service: RestaurantsService;
   let restaurantRepository: MockRepository<Restaurant>;
   let minioService: { uploadFile: jest.Mock; deleteFile: jest.Mock };
+  let txRestaurantRepository: MockRepository<Restaurant>;
+  let txUserRepository: MockRepository<User>;
+  let departmentsService: { createDefaults: jest.Mock };
 
   beforeEach(async () => {
+    txRestaurantRepository = createMockRepository();
+    txUserRepository = createMockRepository();
+    departmentsService = { createDefaults: jest.fn() };
+    const manager = {
+      getRepository: jest.fn((entity: unknown) =>
+        entity === User ? txUserRepository : txRestaurantRepository,
+      ),
+    };
+    const dataSource = {
+      transaction: jest.fn((work: (m: typeof manager) => unknown) => work(manager)),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         RestaurantsService,
         { provide: getRepositoryToken(Restaurant), useValue: createMockRepository() },
         { provide: MinioService, useValue: { uploadFile: jest.fn(), deleteFile: jest.fn() } },
+        { provide: getDataSourceToken(), useValue: dataSource },
+        { provide: DepartmentsService, useValue: departmentsService },
       ],
     }).compile();
 
@@ -45,11 +65,25 @@ describe('RestaurantsService', () => {
   describe('create', () => {
     it('saves the restaurant with a client-supplied, available slug as-is', async () => {
       restaurantRepository.findOne!.mockResolvedValue(null);
-      restaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      txRestaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
 
-      const result = await service.create({ name: 'Le Bangui Chic', slug: 'le-bangui-chic' } as never);
+      const result = await service.create({
+        name: 'Le Bangui Chic',
+        slug: 'le-bangui-chic',
+      } as never);
 
       expect(result.slug).toBe('le-bangui-chic');
+    });
+
+    it('creates the default departments with the restaurant', async () => {
+      restaurantRepository.findOne!.mockResolvedValue(null);
+      txRestaurantRepository.save!.mockImplementation((entity: object) =>
+        Promise.resolve({ ...entity, id: 'resto-1' }),
+      );
+
+      await service.create({ name: 'Le Bangui Chic' } as never);
+
+      expect(departmentsService.createDefaults).toHaveBeenCalledWith(expect.anything(), 'resto-1');
     });
 
     it('rejects a client-supplied slug that is already taken', async () => {
@@ -58,19 +92,19 @@ describe('RestaurantsService', () => {
       await expect(
         service.create({ name: 'Le Bangui Chic', slug: 'le-bangui-chic' } as never),
       ).rejects.toThrow(ConflictException);
-      expect(restaurantRepository.save).not.toHaveBeenCalled();
+      expect(txRestaurantRepository.save).not.toHaveBeenCalled();
     });
 
     it('rejects a client-supplied slug that is reserved', async () => {
       await expect(service.create({ name: 'Admin Panel', slug: 'admin' } as never)).rejects.toThrow(
         BadRequestException,
       );
-      expect(restaurantRepository.save).not.toHaveBeenCalled();
+      expect(txRestaurantRepository.save).not.toHaveBeenCalled();
     });
 
     it('auto-generates a slug from the name when none is supplied', async () => {
       restaurantRepository.findOne!.mockResolvedValue(null);
-      restaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      txRestaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
 
       const result = await service.create({ name: 'Le Bangui Chic' } as never);
 
@@ -78,11 +112,11 @@ describe('RestaurantsService', () => {
     });
 
     it('disambiguates an auto-generated slug on collision with a numeric suffix', async () => {
-      restaurantRepository.findOne!
-        .mockResolvedValueOnce({ id: 'existing-1', slug: 'le-bangui-chic' })
+      restaurantRepository
+        .findOne!.mockResolvedValueOnce({ id: 'existing-1', slug: 'le-bangui-chic' })
         .mockResolvedValueOnce({ id: 'existing-2', slug: 'le-bangui-chic-2' })
         .mockResolvedValueOnce(null);
-      restaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      txRestaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
 
       const result = await service.create({ name: 'Le Bangui Chic' } as never);
 
@@ -92,11 +126,57 @@ describe('RestaurantsService', () => {
     it('skips a reserved word when disambiguating an auto-generated slug', async () => {
       // Name slugifies to exactly a reserved word ("api") — must skip straight to "-2".
       restaurantRepository.findOne!.mockResolvedValue(null);
-      restaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      txRestaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
 
       const result = await service.create({ name: 'API' } as never);
 
       expect(result.slug).toBe('api-2');
+    });
+
+    const owner = {
+      first_name: 'Aïcha',
+      last_name: 'Ngaba',
+      email: 'aicha@example.com',
+      phone: '70123456',
+      password: 'Secret123!',
+    };
+
+    it('creates the owner with the restaurant: OWNER role, hashed password, 4-digit access code', async () => {
+      restaurantRepository.findOne!.mockResolvedValue(null);
+      txUserRepository.findOne!.mockResolvedValue(null);
+      txRestaurantRepository.save!.mockImplementation((entity: object) =>
+        Promise.resolve({ ...entity, id: 'resto-1' }),
+      );
+      txUserRepository.save!.mockImplementation((entity: object) =>
+        Promise.resolve({ ...entity, id: 'owner-1' }),
+      );
+
+      const result = await service.create({ name: 'Le Bangui Chic', owner } as never);
+
+      const savedOwner = txUserRepository.save!.mock.calls[0][0];
+      expect(savedOwner).toMatchObject({
+        email: owner.email,
+        phone: owner.phone,
+        role: USER_ROLES.OWNER,
+        restaurantId: 'resto-1',
+        isActivate: true,
+      });
+      expect(savedOwner.password).not.toBe(owner.password);
+      expect(savedOwner.accessCode).toMatch(/^\d{4}$/);
+      expect(result.owner).toMatchObject({ id: 'owner-1', accessCode: savedOwner.accessCode });
+      expect(result.owner).not.toHaveProperty('password');
+      expect(restaurantRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects an owner email already in use and saves nothing', async () => {
+      restaurantRepository.findOne!.mockResolvedValue(null);
+      txUserRepository.findOne!.mockResolvedValueOnce({ id: 'someone', email: owner.email });
+
+      await expect(service.create({ name: 'Le Bangui Chic', owner } as never)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(txRestaurantRepository.save).not.toHaveBeenCalled();
+      expect(txUserRepository.save).not.toHaveBeenCalled();
     });
   });
 
@@ -119,8 +199,8 @@ describe('RestaurantsService', () => {
 
     it('rejects renaming the slug to one already taken by another restaurant', async () => {
       const restaurant = { id: '1', slug: 'le-bangui-chic', status: RESTAURANT_STATUS.ACTIVE };
-      restaurantRepository.findOne!
-        .mockResolvedValueOnce(restaurant) // findEntityOrFail
+      restaurantRepository
+        .findOne!.mockResolvedValueOnce(restaurant) // findEntityOrFail
         .mockResolvedValueOnce({ id: '2', slug: 'le-bangui-chic-nouveau' }); // assertSlugAvailable
 
       await expect(
@@ -135,6 +215,48 @@ describe('RestaurantsService', () => {
       await expect(service.update('1', { slug: 'www' } as never)).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('update with owner', () => {
+    const restaurant = { id: 'resto-1', slug: 'le-bangui-chic', name: 'Le Bangui Chic' };
+    const existingOwner = {
+      id: 'owner-1',
+      email: 'old@example.com',
+      phone: '70000000',
+      password: 'old-hash',
+      role: USER_ROLES.OWNER,
+    };
+
+    it('patches the existing owner and keeps the password when none is given', async () => {
+      restaurantRepository.findOne!.mockResolvedValue(restaurant);
+      txUserRepository
+        .findOne!.mockResolvedValueOnce({ ...existingOwner }) // current owner
+        .mockResolvedValueOnce(null); // new email is free
+      txUserRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      txRestaurantRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+
+      const result = await service.update('resto-1', {
+        owner: { first_name: 'Aïcha', email: 'new@example.com' },
+      } as never);
+
+      const saved = txUserRepository.save!.mock.calls[0][0];
+      expect(saved).toMatchObject({ id: 'owner-1', first_name: 'Aïcha', email: 'new@example.com' });
+      expect(saved.password).toBe('old-hash');
+      expect(result.owner).toMatchObject({ id: 'owner-1', email: 'new@example.com' });
+      expect(result.owner).not.toHaveProperty('password');
+    });
+
+    it('rejects an owner phone already used by someone else', async () => {
+      restaurantRepository.findOne!.mockResolvedValue(restaurant);
+      txUserRepository
+        .findOne!.mockResolvedValueOnce({ ...existingOwner })
+        .mockResolvedValueOnce({ id: 'someone-else', phone: '71111111' });
+
+      await expect(
+        service.update('resto-1', { owner: { phone: '71111111' } } as never),
+      ).rejects.toThrow(ConflictException);
+      expect(txUserRepository.save).not.toHaveBeenCalled();
     });
   });
 

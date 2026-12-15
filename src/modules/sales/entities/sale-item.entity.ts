@@ -27,4 +27,12 @@ export class SaleItem extends BaseEntity {
 
   @Column({ type: 'int' })
   quantity: number;
+
+  // Department snapshotted at sale time (revenue per department must not
+  // move when a category is later reassigned). Null = no department.
+  @Column({ name: 'department_id', type: 'uuid', nullable: true })
+  departmentId?: string | null;
+
+  @Column({ name: 'department_name', type: 'varchar', length: 50, nullable: true })
+  departmentName?: string | null;
 }

@@ -121,6 +121,8 @@ export class AuthService {
             name: user.restaurant.name,
             address: user.restaurant.address ?? null,
             phone: user.restaurant.phone ?? null,
+            // Imprimé en tête du ticket client (mobile).
+            logoUrl: user.restaurant.logoUrl ?? null,
           }
         : null,
     };

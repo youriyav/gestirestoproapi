@@ -45,4 +45,9 @@ export class TableOrderItem extends BaseEntity {
 
   @Column({ type: 'int' })
   quantity: number;
+
+  // Off-menu lines only: the department the cashier picked (a menu dish's
+  // department comes from the menu). No FK, like menuItemId.
+  @Column({ name: 'department_id', type: 'uuid', nullable: true })
+  departmentId?: string | null;
 }

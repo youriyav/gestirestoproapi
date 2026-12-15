@@ -20,6 +20,9 @@ import { PasswordResetToken } from 'src/modules/auth/entities/password-reset-tok
 import { MenuModule } from 'src/modules/menu/menu.module';
 import { MenuCategory } from 'src/modules/menu/entities/menu-category.entity';
 import { MenuItem } from 'src/modules/menu/entities/menu-item.entity';
+import { Menu } from 'src/modules/menu/entities/menu.entity';
+import { MenuEntry } from 'src/modules/menu/entities/menu-entry.entity';
+import { MenuCategoryLink } from 'src/modules/menu/entities/menu-category-link.entity';
 import { ProspectsModule } from 'src/modules/prospects/prospects.module';
 import { DemoRequest } from 'src/modules/prospects/entities/demo-request.entity';
 import { RestaurantsModule } from 'src/modules/restaurants/restaurants.module';
@@ -37,6 +40,13 @@ import { Addition } from 'src/modules/additions/entities/addition.entity';
 import { AdditionItem } from 'src/modules/additions/entities/addition-item.entity';
 import { SettingsModule } from 'src/modules/settings/settings.module';
 import { AppSetting } from 'src/modules/settings/entities/app-setting.entity';
+import { StockModule } from 'src/modules/stock/stock.module';
+import { StockItem } from 'src/modules/stock/entities/stock-item.entity';
+import { StockMovement } from 'src/modules/stock/entities/stock-movement.entity';
+import { ExpensesModule } from 'src/modules/expenses/expenses.module';
+import { Expense } from 'src/modules/expenses/entities/expense.entity';
+import { DepartmentsModule } from 'src/modules/departments/departments.module';
+import { Department } from 'src/modules/departments/entities/department.entity';
 import { TenantContextModule } from '@shared/tenant-context/tenant-context.module';
 import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context.guard';
 
@@ -88,6 +98,9 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
             PasswordResetToken,
             MenuCategory,
             MenuItem,
+            Menu,
+            MenuEntry,
+            MenuCategoryLink,
             DemoRequest,
             Restaurant,
             Table,
@@ -98,6 +111,10 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
             Addition,
             AdditionItem,
             AppSetting,
+            StockItem,
+            StockMovement,
+            Expense,
+            Department,
           ],
           migrations: [__dirname + 'database/migration/**/*{.js,.ts}'],
           migrationsRun: false,
@@ -135,6 +152,9 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
     SalesModule,
     AdditionsModule,
     SettingsModule,
+    StockModule,
+    ExpensesModule,
+    DepartmentsModule,
   ],
   controllers: [AppController],
   providers: [

@@ -4,18 +4,24 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { TablesService } from './tables.service';
 import { Table } from './entities/table.entity';
+import { TableOrderItem } from './entities/table-order-item.entity';
+import { MenusService } from '../menu/menus.service';
+import { DepartmentsService } from '@modules/departments/departments.service';
 import { User } from '../users/users.entity';
 import { Emplacement } from '../emplacements/entities/emplacement.entity';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
+import { USER_ROLES } from '@shared/enums/user-roles';
 
 type MockRepository<T = any> = Partial<Record<keyof Repository<T>, jest.Mock>>;
 
 const createMockRepository = <T = any>(): MockRepository<T> => ({
   find: jest.fn(),
   findOne: jest.fn(),
+  findOneOrFail: jest.fn(),
   create: jest.fn((data: unknown) => data),
   save: jest.fn(),
   update: jest.fn(),
+  delete: jest.fn(),
   softDelete: jest.fn(),
   metadata: { name: 'Table' } as never,
 });
@@ -27,10 +33,23 @@ describe('TablesService', () => {
   let tableRepository: MockRepository<Table>;
   let userRepository: MockRepository<User>;
   let emplacementRepository: MockRepository<Emplacement>;
+  let orderItemRepository: MockRepository<TableOrderItem>;
+  let menusService: {
+    resolveMenuIdsForTables: jest.Mock;
+    resolveMenuIdForTable: jest.Mock;
+    findEntry: jest.Mock;
+  };
   let tenantContext: jest.Mocked<Pick<TenantContextService, 'getRestaurantIdOrThrow'>>;
 
   beforeEach(async () => {
     tenantContext = { getRestaurantIdOrThrow: jest.fn().mockReturnValue(RESTAURANT_A) };
+    menusService = {
+      resolveMenuIdsForTables: jest.fn(
+        async (tables: { id: string }[]) => new Map(tables.map((t) => [t.id, 'default-menu'])),
+      ),
+      resolveMenuIdForTable: jest.fn(),
+      findEntry: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -38,6 +57,16 @@ describe('TablesService', () => {
         { provide: getRepositoryToken(Table), useValue: createMockRepository() },
         { provide: getRepositoryToken(User), useValue: createMockRepository() },
         { provide: getRepositoryToken(Emplacement), useValue: createMockRepository() },
+        { provide: getRepositoryToken(TableOrderItem), useValue: createMockRepository() },
+        { provide: MenusService, useValue: menusService },
+        {
+          provide: DepartmentsService,
+          useValue: {
+            findScopedOrNull: jest.fn((id?: string) =>
+              Promise.resolve(id === 'dep-cuisine' ? { id: 'dep-cuisine' } : null),
+            ),
+          },
+        },
         { provide: TenantContextService, useValue: tenantContext },
       ],
     }).compile();
@@ -46,6 +75,8 @@ describe('TablesService', () => {
     tableRepository = module.get(getRepositoryToken(Table));
     userRepository = module.get(getRepositoryToken(User));
     emplacementRepository = module.get(getRepositoryToken(Emplacement));
+    orderItemRepository = module.get(getRepositoryToken(TableOrderItem));
+    orderItemRepository.find!.mockResolvedValue([]);
   });
 
   it('should be defined', () => {
@@ -66,7 +97,25 @@ describe('TablesService', () => {
         relations: ['assignedStaff', 'emplacement'],
         where: { restaurantId: RESTAURANT_A },
       });
-      expect(result).toEqual(tables);
+      expect(result).toEqual([{ ...tables[0], orderItems: [], menuId: 'default-menu' }]);
+    });
+
+    it("exposes each table's resolved menu", async () => {
+      const tables = [
+        { id: 't-vip', restaurantId: RESTAURANT_A, emplacement: { menuId: 'menu-vip' } },
+        { id: 't-terrasse', restaurantId: RESTAURANT_A, emplacement: null },
+      ];
+      tableRepository.find!.mockResolvedValue(tables);
+      menusService.resolveMenuIdsForTables.mockResolvedValue(
+        new Map([
+          ['t-vip', 'menu-vip'],
+          ['t-terrasse', 'default-menu'],
+        ]),
+      );
+
+      const result = await service.findAll();
+
+      expect(result.map((t) => t.menuId)).toEqual(['menu-vip', 'default-menu']);
     });
 
     it('throws when there is no tenant context', async () => {
@@ -100,6 +149,168 @@ describe('TablesService', () => {
         first_name: 'Ada',
         last_name: 'Lovelace',
       });
+    });
+  });
+
+  describe('addOrderItem — server-side pricing', () => {
+    const table = { id: 't1', restaurantId: RESTAURANT_A, etat: 'occupee', emplacementId: 'e-vip' };
+    const baseDto = {
+      clientId: 'c1',
+      menuItemId: 'item-1',
+      name: 'Loaded Fries',
+      unitPrice: 1,
+      quantity: 2,
+    };
+    const customDto = { clientId: 'c2', name: 'Supplément', unitPrice: 500, quantity: 1 };
+
+    beforeEach(() => {
+      tableRepository.findOne!.mockResolvedValue(table);
+      orderItemRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      menusService.resolveMenuIdForTable.mockResolvedValue('menu-vip');
+    });
+
+    it("prices a new dish from the table's menu, ignoring the client's price", async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null); // no idempotent replay, no open line
+      menusService.findEntry.mockResolvedValue({ price: 9000, isAvailable: true });
+
+      const result = await service.addOrderItem('t1', baseDto as never, USER_ROLES.CASHIER);
+
+      expect(menusService.findEntry).toHaveBeenCalledWith('menu-vip', 'item-1');
+      expect(result.unitPrice).toBe(9000);
+    });
+
+    it("rejects a dish that isn't in the table's menu", async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+      menusService.findEntry.mockResolvedValue(null);
+
+      await expect(
+        service.addOrderItem('t1', baseDto as never, USER_ROLES.CASHIER),
+      ).rejects.toThrow(BadRequestException);
+      expect(orderItemRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('accepts a dish marked unavailable (offline replay is never dropped)', async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+      menusService.findEntry.mockResolvedValue({ price: 9000, isAvailable: false });
+
+      const result = await service.addOrderItem('t1', baseDto as never, USER_ROLES.CASHIER);
+
+      expect(result.unitPrice).toBe(9000);
+    });
+
+    it("reuses the open order line's price, even if the menu price changed", async () => {
+      orderItemRepository
+        .findOne!.mockResolvedValueOnce(null) // idempotency check
+        .mockResolvedValueOnce({ unitPrice: 7000 }); // open line on this table
+
+      const result = await service.addOrderItem('t1', baseDto as never, USER_ROLES.CASHIER);
+
+      expect(result.unitPrice).toBe(7000);
+      expect(menusService.findEntry).not.toHaveBeenCalled();
+    });
+
+    it('never rejects a removal (negative delta), priced like the open line', async () => {
+      orderItemRepository
+        .findOne!.mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ unitPrice: 7000 });
+
+      const result = await service.addOrderItem(
+        't1',
+        { ...baseDto, quantity: -1 } as never,
+        USER_ROLES.SERVER,
+      );
+
+      expect(result.unitPrice).toBe(7000);
+      expect(menusService.findEntry).not.toHaveBeenCalled();
+    });
+
+    it("keeps the client's price for a custom line (no menuItemId)", async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+
+      const result = await service.addOrderItem('t1', customDto as never, USER_ROLES.CASHIER);
+
+      expect(result.unitPrice).toBe(500);
+      expect(result.menuItemId).toBeNull();
+      expect(menusService.findEntry).not.toHaveBeenCalled();
+    });
+
+    it("keeps the cashier's department on a custom line, dropping an unknown one", async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+
+      const kept = await service.addOrderItem(
+        't1',
+        { ...customDto, departmentId: 'dep-cuisine' } as never,
+        USER_ROLES.CASHIER,
+      );
+      const dropped = await service.addOrderItem(
+        't1',
+        { ...customDto, clientId: 'c3', departmentId: 'dep-unknown' } as never,
+        USER_ROLES.CASHIER,
+      );
+
+      expect(kept.departmentId).toBe('dep-cuisine');
+      expect(dropped.departmentId).toBeNull();
+    });
+
+    it('ignores a department sent with a menu dish (it comes from the menu)', async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+      menusService.findEntry.mockResolvedValue({ price: 9000, isAvailable: true });
+
+      const result = await service.addOrderItem(
+        't1',
+        { ...baseDto, departmentId: 'dep-cuisine' } as never,
+        USER_ROLES.CASHIER,
+      );
+
+      expect(result.departmentId).toBeNull();
+    });
+
+    it('lets the owner add a custom line too', async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+
+      const result = await service.addOrderItem('t1', customDto as never, USER_ROLES.OWNER);
+
+      expect(result.unitPrice).toBe(500);
+    });
+
+    it('refuses a custom line sent by a server (cashier only)', async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+
+      await expect(
+        service.addOrderItem('t1', customDto as never, USER_ROLES.SERVER),
+      ).rejects.toThrow(ForbiddenException);
+      expect(orderItemRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('still lets a server remove a custom line (negative delta)', async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+
+      const result = await service.addOrderItem(
+        't1',
+        { ...customDto, quantity: -1 } as never,
+        USER_ROLES.SERVER,
+      );
+
+      expect(result.quantity).toBe(-1);
+    });
+
+    it('refuses a custom line without a price', async () => {
+      orderItemRepository.findOne!.mockResolvedValue(null);
+
+      await expect(
+        service.addOrderItem('t1', { ...customDto, unitPrice: 0 } as never, USER_ROLES.CASHIER),
+      ).rejects.toThrow(BadRequestException);
+      expect(orderItemRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('returns an already-recorded custom line on replay, whatever the role', async () => {
+      const recorded = { id: 'oi-1', clientId: 'c2' };
+      orderItemRepository.findOne!.mockResolvedValue(recorded);
+
+      const result = await service.addOrderItem('t1', customDto as never, USER_ROLES.SERVER);
+
+      expect(result).toBe(recorded);
+      expect(orderItemRepository.save).not.toHaveBeenCalled();
     });
   });
 
@@ -152,6 +363,139 @@ describe('TablesService', () => {
         } as any),
       ).rejects.toThrow(BadRequestException);
       expect(tableRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('virtual tables', () => {
+    beforeEach(() => {
+      tableRepository.save!.mockImplementation(async (data: object) => ({ id: 'v1', ...data }));
+      tableRepository.findOneOrFail!.mockImplementation(async () => ({
+        ...(tableRepository.save!.mock.calls[0][0] as object),
+        id: 'v1',
+        assignedStaff: null,
+      }));
+      menusService.resolveMenuIdForTable.mockResolvedValue('room-menu');
+    });
+
+    it('splits a second customer off a real table as "T3-B", same room, occupied', async () => {
+      tableRepository.findOne!.mockResolvedValue({
+        id: 't3',
+        nom: 'T3',
+        restaurantId: RESTAURANT_A,
+        emplacementId: 'e1',
+        isVirtual: false,
+      });
+      tableRepository.find!.mockResolvedValue([]);
+
+      const result = await service.createVirtual({ parentTableId: 't3' });
+
+      expect(tableRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nom: 'T3-B',
+          parentTableId: 't3',
+          emplacementId: 'e1',
+          isVirtual: true,
+          etat: 'occupee',
+          capacite: 0,
+          restaurantId: RESTAURANT_A,
+        }),
+      );
+      expect(result).toEqual(
+        expect.objectContaining({ id: 'v1', nom: 'T3-B', orderItems: [], menuId: 'room-menu' }),
+      );
+    });
+
+    it('takes the next free letter among the open virtual tables of the parent', async () => {
+      tableRepository.findOne!.mockResolvedValue({
+        id: 't3',
+        nom: 'T3',
+        restaurantId: RESTAURANT_A,
+      });
+      tableRepository.find!.mockResolvedValue([{ nom: 'T3-B' }, { nom: 'T3-D' }]);
+
+      await service.createVirtual({ parentTableId: 't3' });
+
+      expect(tableRepository.save).toHaveBeenCalledWith(expect.objectContaining({ nom: 'T3-C' }));
+    });
+
+    it('splitting a virtual table splits its real parent table', async () => {
+      tableRepository
+        .findOne!.mockResolvedValueOnce({
+          id: 'v0',
+          nom: 'T3-B',
+          restaurantId: RESTAURANT_A,
+          isVirtual: true,
+          parentTableId: 't3',
+        })
+        .mockResolvedValueOnce({ id: 't3', nom: 'T3', restaurantId: RESTAURANT_A });
+      tableRepository.find!.mockResolvedValue([{ nom: 'T3-B' }]);
+
+      await service.createVirtual({ parentTableId: 'v0' });
+
+      expect(tableRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ nom: 'T3-C', parentTableId: 't3' }),
+      );
+    });
+
+    it('opens a standalone virtual table named "Virtuelle N" by default', async () => {
+      tableRepository.find!.mockResolvedValue([{ nom: 'Virtuelle 1' }]);
+
+      await service.createVirtual({});
+
+      expect(tableRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nom: 'Virtuelle 2',
+          parentTableId: null,
+          emplacementId: null,
+          isVirtual: true,
+        }),
+      );
+    });
+
+    it('keeps the name typed at the till for a standalone virtual table', async () => {
+      await service.createVirtual({ nom: '  Comptoir  ' });
+
+      expect(tableRepository.find).not.toHaveBeenCalled();
+      expect(tableRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ nom: 'Comptoir' }),
+      );
+    });
+
+    it("rejects a standalone virtual table in another restaurant's room", async () => {
+      emplacementRepository.findOne!.mockResolvedValue(null);
+
+      await expect(service.createVirtual({ emplacementId: 'foreign' })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(tableRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('clearing a virtual table closes it instead of freeing it', async () => {
+      tableRepository.findOne!.mockResolvedValue({ id: 'v1', isVirtual: true });
+
+      await service.clearOrder('v1');
+
+      expect(orderItemRepository.delete).toHaveBeenCalledWith({
+        restaurantId: RESTAURANT_A,
+        tableId: 'v1',
+      });
+      expect(tableRepository.softDelete).toHaveBeenCalledWith({
+        id: 'v1',
+        restaurantId: RESTAURANT_A,
+      });
+      expect(tableRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('clearing a real table frees it', async () => {
+      tableRepository.findOne!.mockResolvedValue({ id: 't3', isVirtual: false });
+
+      await service.clearOrder('t3');
+
+      expect(tableRepository.update).toHaveBeenCalledWith(
+        { id: 't3', restaurantId: RESTAURANT_A },
+        { etat: 'libre' },
+      );
+      expect(tableRepository.softDelete).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,8 +1,19 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, UsePipes, ValidationPipe } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Query,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { SalesService } from './sales.service';
+import { SalesService, SalesStats } from './sales.service';
 import { CreateSaleDto } from './dto/create-sale.dto';
 import { QuerySalesDto } from './dto/query-sales.dto';
+import { QuerySalesStatsDto } from './dto/query-sales-stats.dto';
 import { Sale } from './entities/sale.entity';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
 import { User } from '@modules/auth/decorators/user.decorator';
@@ -22,7 +33,10 @@ export class SalesController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Record a sale, printed at the cashier — idempotent by clientId' })
   @ApiResponse({ status: 201, description: 'The sale has been recorded (or already existed).' })
-  @ApiResponse({ status: 400, description: 'Invalid payload, or table not found in this restaurant.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid payload, or table not found in this restaurant.',
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })
   async create(
@@ -33,9 +47,28 @@ export class SalesController {
     return { success: true, data: sale };
   }
 
+  @Get('stats')
+  @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
+  @ApiOperation({
+    summary: "Owner dashboard figures over a period, from the caller's restaurant's sales",
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Revenue, order count, payment breakdown and server ranking.',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid or too long period.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Forbidden.' })
+  async getStats(@Query() query: QuerySalesStatsDto): Promise<CustomApiResponse<SalesStats>> {
+    const stats = await this.salesService.getStats(query);
+    return { success: true, data: stats };
+  }
+
   @Get()
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
-  @ApiOperation({ summary: "List the caller's own restaurant's sales, filterable by day and cashier" })
+  @ApiOperation({
+    summary: "List the caller's own restaurant's sales, filterable by day and cashier",
+  })
   @ApiResponse({ status: 200, description: 'Return paginated sales.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })

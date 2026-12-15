@@ -1,8 +1,9 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Emplacement } from './entities/emplacement.entity';
 import { Table } from '../tables/entities/table.entity';
+import { Menu } from '../menu/entities/menu.entity';
 import { CreateEmplacementDto } from './dto/create-emplacement.dto';
 import { UpdateEmplacementDto } from './dto/update-emplacement.dto';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
@@ -15,6 +16,8 @@ export class EmplacementsService extends TenantScopedBaseService<Emplacement> {
     private readonly emplacementRepository: Repository<Emplacement>,
     @InjectRepository(Table)
     private readonly tableRepository: Repository<Table>,
+    @InjectRepository(Menu)
+    private readonly menuRepository: Repository<Menu>,
     tenantContext: TenantContextService,
   ) {
     super(emplacementRepository, tenantContext);
@@ -42,6 +45,7 @@ export class EmplacementsService extends TenantScopedBaseService<Emplacement> {
       );
     }
 
+    await this.assertMenuBelongsToRestaurant(createEmplacementDto.menuId);
     return this.saveScoped(createEmplacementDto);
   }
 
@@ -63,6 +67,7 @@ export class EmplacementsService extends TenantScopedBaseService<Emplacement> {
       }
     }
 
+    await this.assertMenuBelongsToRestaurant(updateEmplacementDto.menuId);
     return this.updateScoped(id, updateEmplacementDto);
   }
 
@@ -84,5 +89,18 @@ export class EmplacementsService extends TenantScopedBaseService<Emplacement> {
     // itself only soft-deleted — its row, and the FK, are still there. A
     // soft delete never touches that row, so the constraint can't fire.
     await this.softDeleteScoped(id);
+  }
+
+  /** A room may only point at one of its own restaurant's menus (no guessed UUIDs). */
+  private async assertMenuBelongsToRestaurant(menuId?: string | null): Promise<void> {
+    if (!menuId) return;
+
+    const menu = await this.menuRepository.findOne({
+      where: { id: menuId, restaurantId: this.tenantContext.getRestaurantIdOrThrow() },
+    });
+
+    if (!menu) {
+      throw new BadRequestException('Menu introuvable dans ce restaurant.');
+    }
   }
 }

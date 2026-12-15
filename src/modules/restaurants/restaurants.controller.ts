@@ -26,11 +26,15 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { RestaurantsService, RestaurantWithMrr } from './restaurants.service';
+import {
+  RestaurantOwnerSummary,
+  RestaurantsService,
+  RestaurantWithMrr,
+  RestaurantWithOwner,
+} from './restaurants.service';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
 import { QueryRestaurantsDto } from './dto/query-restaurants.dto';
-import { Restaurant } from './entities/restaurant.entity';
 import { JwtAuthGuard } from '@modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from '@modules/auth/guards/roles.guard';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
@@ -82,13 +86,29 @@ export class RestaurantsController {
   @Get(':id')
   @ApiOperation({ summary: 'Get a restaurant by id (Super Admin only)' })
   @ApiParam({ name: 'id', description: 'Restaurant ID (UUID)' })
-  @ApiResponse({ status: 200, description: 'Return the restaurant.' })
+  @ApiResponse({ status: 200, description: 'Return the restaurant, with its owner account.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Super Admin access required.' })
   @ApiResponse({ status: 404, description: 'Restaurant not found.' })
-  async findOne(@Param('id') id: string): Promise<CustomApiResponse<RestaurantWithMrr>> {
-    const restaurant = await this.restaurantsService.findOne(id);
+  async findOne(
+    @Param('id') id: string,
+  ): Promise<CustomApiResponse<RestaurantWithMrr & { owner: RestaurantOwnerSummary | null }>> {
+    const restaurant = await this.restaurantsService.findOneWithOwner(id);
     return { success: true, data: restaurant };
+  }
+
+  @Get(':id/emplacements')
+  @ApiOperation({
+    summary: "List a restaurant's rooms, e.g. to print one QR code per room (Super Admin only)",
+  })
+  @ApiParam({ name: 'id', description: 'Restaurant ID (UUID)' })
+  @ApiResponse({ status: 200, description: 'Return the rooms (id, name, menuId).' })
+  @ApiResponse({ status: 404, description: 'Restaurant not found.' })
+  async findEmplacements(
+    @Param('id') id: string,
+  ): Promise<CustomApiResponse<{ id: string; name: string; menuId?: string | null }[]>> {
+    const rooms = await this.restaurantsService.findEmplacements(id);
+    return { success: true, data: rooms };
   }
 
   @Post()
@@ -97,8 +117,11 @@ export class RestaurantsController {
   @ApiResponse({ status: 201, description: 'The restaurant has been successfully created.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Super Admin access required.' })
-  @ApiResponse({ status: 409, description: 'Restaurant with this slug already exists.' })
-  async create(@Body() dto: CreateRestaurantDto): Promise<CustomApiResponse<Restaurant>> {
+  @ApiResponse({
+    status: 409,
+    description: 'Restaurant slug, owner email or owner phone already in use.',
+  })
+  async create(@Body() dto: CreateRestaurantDto): Promise<CustomApiResponse<RestaurantWithOwner>> {
     const restaurant = await this.restaurantsService.create(dto);
     return { success: true, data: restaurant };
   }
@@ -110,11 +133,14 @@ export class RestaurantsController {
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Super Admin access required.' })
   @ApiResponse({ status: 404, description: 'Restaurant not found.' })
-  @ApiResponse({ status: 409, description: 'Restaurant with this slug already exists.' })
+  @ApiResponse({
+    status: 409,
+    description: 'Restaurant slug, owner email or owner phone already in use.',
+  })
   async update(
     @Param('id') id: string,
     @Body() dto: UpdateRestaurantDto,
-  ): Promise<CustomApiResponse<RestaurantWithMrr>> {
+  ): Promise<CustomApiResponse<RestaurantWithMrr & RestaurantWithOwner>> {
     const restaurant = await this.restaurantsService.update(id, dto);
     return { success: true, data: restaurant };
   }

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator';
+import { IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
 export class CreateEmplacementDto {
   @ApiProperty({
@@ -19,4 +19,12 @@ export class CreateEmplacementDto {
   @IsInt()
   @Min(0)
   order?: number;
+
+  @ApiPropertyOptional({
+    description: "Menu this room sells from; null/absent = the restaurant's default menu",
+    nullable: true,
+  })
+  @IsOptional()
+  @IsUUID()
+  menuId?: string | null;
 }

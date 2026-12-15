@@ -99,6 +99,20 @@ describe('UsersService', () => {
       expect(userRepository.save).not.toHaveBeenCalled();
     });
 
+    it('rejects a phone number already used by another user', async () => {
+      userRepository.findOne!.mockResolvedValue({ id: 'existing', phone: '0700000000' });
+
+      await expect(
+        service.create({
+          first_name: 'A',
+          last_name: 'B',
+          phone: '0700000000',
+          role: 'server',
+        } as any),
+      ).rejects.toThrow('Ce numéro est déjà utilisé.');
+      expect(userRepository.save).not.toHaveBeenCalled();
+    });
+
     it('creates the user stamped with the current restaurant, hashed password, no password in result', async () => {
       const dto = { email: 'new@test.com', password: 'password123', first_name: 'A' };
       userRepository.findOne!.mockResolvedValue(null);
@@ -192,7 +206,10 @@ describe('UsersService', () => {
 
       await service.remove('1');
 
-      expect(userRepository.softDelete).toHaveBeenCalledWith({ id: '1', restaurantId: RESTAURANT_A });
+      expect(userRepository.softDelete).toHaveBeenCalledWith({
+        id: '1',
+        restaurantId: RESTAURANT_A,
+      });
     });
   });
 });

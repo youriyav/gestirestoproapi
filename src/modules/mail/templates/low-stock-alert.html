@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Alerte stock bas</title>
+    <style>
+      body {
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        line-height: 1.6;
+        color: #333333;
+        margin: 0;
+        padding: 0;
+        background-color: #f4f4f4;
+      }
+      .container {
+        max-width: 600px;
+        margin: 0 auto;
+        padding: 20px;
+      }
+      .email-wrapper {
+        background-color: #ffffff;
+        border-radius: 8px;
+        overflow: hidden;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+      }
+      .header {
+        background: linear-gradient(135deg, #b5342e 0%, #a63b12 100%);
+        padding: 30px 20px;
+        text-align: center;
+      }
+      .header h1 {
+        color: #ffffff;
+        margin: 0;
+        font-size: 26px;
+        font-weight: 700;
+      }
+      .content {
+        padding: 40px 30px;
+      }
+      .message {
+        font-size: 16px;
+        color: #555555;
+        margin-bottom: 20px;
+      }
+      .details-box {
+        background-color: #fbe6e4;
+        border-left: 4px solid #b5342e;
+        border-radius: 0 8px 8px 0;
+        padding: 20px 25px;
+        margin: 25px 0;
+      }
+      .details-box .row {
+        margin: 0 0 10px 0;
+        font-size: 15px;
+      }
+      .details-box .row:last-child {
+        margin-bottom: 0;
+      }
+      .details-box .label {
+        color: #5b5245;
+        font-size: 13px;
+        display: block;
+      }
+      .details-box .value {
+        color: #241c15;
+        font-weight: 600;
+      }
+      .footer {
+        background-color: #f8f8f8;
+        padding: 20px 30px;
+        text-align: center;
+        font-size: 14px;
+        color: #888888;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="email-wrapper">
+        <div class="header">
+          <h1>Alerte stock bas</h1>
+        </div>
+
+        <div class="content">
+          <p class="message">
+            Un produit de votre stock vient de passer sous son seuil d'alerte.
+          </p>
+
+          <div class="details-box">
+            <p class="row">
+              <span class="label">Produit</span>
+              <span class="value">{{ itemName }}</span>
+            </p>
+            <p class="row">
+              <span class="label">Quantité restante</span>
+              <span class="value">{{ quantityOnHand }} {{ unit }}</span>
+            </p>
+            <p class="row">
+              <span class="label">Seuil d'alerte</span>
+              <span class="value">{{ alertThreshold }} {{ unit }}</span>
+            </p>
+          </div>
+
+          <p class="message">
+            Connectez-vous à l'application pour enregistrer une réception et réapprovisionner ce
+            produit.
+          </p>
+        </div>
+
+        <div class="footer">
+          <p>&copy; 2026 GestiRestoPro. Notification automatique.</p>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

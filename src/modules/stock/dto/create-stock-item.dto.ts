@@ -1,0 +1,30 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+
+// Deliberately no `quantityOnHand` field: every stock item is created at 0
+// and the operator records a RECEPTION movement for the starting count —
+// this keeps "quantityOnHand only ever changes via a movement" true with no
+// special case for creation.
+export class CreateStockItemDto {
+  @ApiProperty({ description: 'Stock item name', example: 'Poulet (cru)' })
+  @IsNotEmpty()
+  @IsString()
+  name: string;
+
+  @ApiProperty({ description: 'Unit label', example: 'kg' })
+  @IsNotEmpty()
+  @IsString()
+  unit: string;
+
+  @ApiPropertyOptional({ description: 'Alert threshold — below this, the item is "low stock"', example: 5, default: 0 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  alertThreshold?: number;
+
+  @ApiPropertyOptional({ description: 'Cost per unit (FCFA), for future stock valuation — not used yet', example: 1500 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  costPerUnit?: number;
+}

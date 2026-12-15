@@ -24,10 +24,9 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { MenuItemsService } from './menu-items.service';
+import { CatalogMenuItem, MenuItemsService } from './menu-items.service';
 import { CreateMenuItemDto } from './dto/create-menu-item.dto';
 import { UpdateMenuItemDto } from './dto/update-menu-item.dto';
-import { MenuItem } from './entities/menu-item.entity';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { ApiResponse as CustomApiResponse } from '@shared/types';
@@ -46,11 +45,14 @@ export class MenuItemsController {
   @Get('all')
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Get all menu items including unavailable ones (Admin only)' })
+  @ApiOperation({
+    summary:
+      'Get all menu items (the catalog). price/isAvailable are read-only: those of the default menu',
+  })
   @ApiResponse({ status: 200, description: 'Return all menu items.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Admin access required.' })
-  async findAllAdmin(): Promise<CustomApiResponse<MenuItem[]>> {
+  async findAllAdmin(): Promise<CustomApiResponse<CatalogMenuItem[]>> {
     const items = await this.menuItemsService.findAllAdmin();
     return { success: true, data: items };
   }
@@ -64,7 +66,9 @@ export class MenuItemsController {
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Admin access required.' })
   @ApiResponse({ status: 404, description: 'Category not found.' })
-  async create(@Body() createMenuItemDto: CreateMenuItemDto): Promise<CustomApiResponse<MenuItem>> {
+  async create(
+    @Body() createMenuItemDto: CreateMenuItemDto,
+  ): Promise<CustomApiResponse<CatalogMenuItem>> {
     const item = await this.menuItemsService.create(createMenuItemDto);
     return { success: true, data: item };
   }
@@ -81,7 +85,7 @@ export class MenuItemsController {
   async update(
     @Param('id') id: string,
     @Body() updateMenuItemDto: UpdateMenuItemDto,
-  ): Promise<CustomApiResponse<MenuItem>> {
+  ): Promise<CustomApiResponse<CatalogMenuItem>> {
     const item = await this.menuItemsService.update(id, updateMenuItemDto);
     return { success: true, data: item };
   }
@@ -123,7 +127,7 @@ export class MenuItemsController {
         .build({ fileIsRequired: true }),
     )
     file: Express.Multer.File,
-  ): Promise<CustomApiResponse<MenuItem>> {
+  ): Promise<CustomApiResponse<CatalogMenuItem>> {
     const item = await this.menuItemsService.uploadImage(id, file);
     return { success: true, data: item };
   }

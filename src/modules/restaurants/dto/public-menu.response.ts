@@ -1,5 +1,4 @@
-import { MenuCategory } from '@modules/menu/entities/menu-category.entity';
-import { MenuItem } from '@modules/menu/entities/menu-item.entity';
+import { ResolvedMenuCategory, ResolvedMenuItem } from '@modules/menu/menus.service';
 
 /** Only what the public menu page needs — never the raw entity (no restaurantId/audit columns). */
 export interface PublicMenuCategoryResponse {
@@ -21,25 +20,28 @@ export interface PublicMenuItemResponse {
   order: number;
 }
 
-export function toPublicMenuCategoryResponse(category: MenuCategory): PublicMenuCategoryResponse {
+export function toPublicMenuCategoryResponse(
+  category: Omit<ResolvedMenuCategory, 'items'>,
+): PublicMenuCategoryResponse {
   return {
     id: category.id,
     name: category.name,
     slug: category.slug,
-    icon: category.icon ?? null,
+    icon: category.icon,
     order: category.order,
   };
 }
 
-export function toPublicMenuItemResponse(item: MenuItem): PublicMenuItemResponse {
+/** `price` is the price in the menu being shown (the room's, or the default menu). */
+export function toPublicMenuItemResponse(item: ResolvedMenuItem): PublicMenuItemResponse {
   return {
     id: item.id,
     name: item.name,
     categoryId: item.categoryId,
     price: item.price,
-    unit: item.unit ?? null,
-    description: item.description ?? null,
-    imageUrl: item.imageUrl ?? null,
+    unit: item.unit,
+    description: item.description,
+    imageUrl: item.imageUrl,
     order: item.order,
   };
 }

@@ -1,0 +1,53 @@
+import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import { BaseEntity } from '../../../shared/entities/base.entity';
+import { Restaurant } from '../../restaurants/entities/restaurant.entity';
+import { decimalTransformer } from '../../../shared/utils/decimal.transformer';
+
+@Entity({ name: 'stock_items' })
+@Index(['restaurantId', 'name'], { unique: true, where: '"deletedAt" IS NULL' })
+export class StockItem extends BaseEntity {
+  @Column({ name: 'restaurant_id', type: 'uuid' })
+  restaurantId: string;
+
+  @ManyToOne(() => Restaurant, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'restaurant_id' })
+  restaurant: Restaurant;
+
+  @Column()
+  name: string;
+
+  @Column()
+  unit: string;
+
+  // Only ever changes via a StockMovement (see StockService.applyMovement) —
+  // never written directly by create()/update().
+  @Column({
+    name: 'quantity_on_hand',
+    type: 'decimal',
+    precision: 12,
+    scale: 3,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  quantityOnHand: number;
+
+  @Column({
+    name: 'alert_threshold',
+    type: 'decimal',
+    precision: 12,
+    scale: 3,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  alertThreshold: number;
+
+  @Column({
+    name: 'cost_per_unit',
+    type: 'decimal',
+    precision: 12,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  costPerUnit?: number | null;
+}

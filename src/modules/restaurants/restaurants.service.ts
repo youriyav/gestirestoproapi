@@ -5,10 +5,16 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
+import * as bcrypt from 'bcrypt';
 import { BaseService } from '@shared/services/base.service';
+import { USER_ROLES } from '@shared/enums/user-roles';
 import { MinioService } from '@modules/storage/minio.service';
+import { DepartmentsService } from '@modules/departments/departments.service';
+import { User } from '@modules/users/users.entity';
+import { Emplacement } from '@modules/emplacements/entities/emplacement.entity';
+import { generateAccessCode } from '@modules/users/users.service';
 import { Restaurant, RESTAURANT_STATUS } from './entities/restaurant.entity';
 import {
   RESERVED_SLUGS,
@@ -16,18 +22,28 @@ import {
   RESTAURANT_PLAN_PRICE_MONTHLY,
 } from './restaurants.constants';
 import { CreateRestaurantDto } from './dto/create-restaurant.dto';
+import { CreateRestaurantOwnerDto } from './dto/create-restaurant-owner.dto';
 import { UpdateRestaurantDto } from './dto/update-restaurant.dto';
 import { QueryRestaurantsDto } from './dto/query-restaurants.dto';
+import { slugify } from '@shared/utils/slugify';
 
 export type RestaurantWithMrr = Restaurant & { mrr: number };
 
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+export type RestaurantOwnerSummary = Pick<
+  User,
+  'id' | 'first_name' | 'last_name' | 'email' | 'phone'
+> &
+  Partial<Pick<User, 'accessCode'>>;
+export type RestaurantWithOwner = Restaurant & { owner?: RestaurantOwnerSummary };
+
+function toOwnerSummary(user: User): RestaurantOwnerSummary {
+  return {
+    id: user.id,
+    first_name: user.first_name,
+    last_name: user.last_name,
+    email: user.email,
+    phone: user.phone,
+  };
 }
 
 /**
@@ -42,6 +58,9 @@ export class RestaurantsService extends BaseService<Restaurant> {
     @InjectRepository(Restaurant)
     private readonly restaurantRepository: Repository<Restaurant>,
     private readonly minioService: MinioService,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+    private readonly departmentsService: DepartmentsService,
   ) {
     super(restaurantRepository);
   }
@@ -94,24 +113,163 @@ export class RestaurantsService extends BaseService<Restaurant> {
     return this.withMrr(await this.findEntityOrFail(id));
   }
 
-  async create(dto: CreateRestaurantDto): Promise<Restaurant> {
-    const slug = dto.slug
-      ? await this.assertSlugAvailable(dto.slug)
-      : await this.generateAvailableSlug(dto.name);
-
-    return this.restaurantRepository.save({ ...dto, slug });
+  /** GET /restaurants/:id — same as findOne(), plus the OWNER account (no password/code). */
+  async findOneWithOwner(
+    id: string,
+  ): Promise<RestaurantWithMrr & { owner: RestaurantOwnerSummary | null }> {
+    const restaurant = await this.findOne(id);
+    const owner = await this.dataSource
+      .getRepository(User)
+      .findOne({ where: { restaurantId: id, role: USER_ROLES.OWNER } });
+    return { ...restaurant, owner: owner ? toOwnerSummary(owner) : null };
   }
 
-  async update(id: string, dto: UpdateRestaurantDto): Promise<RestaurantWithMrr> {
-    const restaurant = await this.findEntityOrFail(id);
+  /**
+   * Creates the restaurant and, when given, its OWNER account in one
+   * transaction — a taken owner email/phone rolls the restaurant back too.
+   * Goes through the raw repositories rather than UsersService.create(),
+   * which is tenant-scoped (SUPER_ADMIN has no tenant context here). The
+   * owner's generated access code is exposed only in this response, like
+   * UsersService.create().
+   */
+  async create(dto: CreateRestaurantDto): Promise<RestaurantWithOwner> {
+    const { owner, ...restaurantData } = dto;
+    const slug = restaurantData.slug
+      ? await this.assertSlugAvailable(restaurantData.slug)
+      : await this.generateAvailableSlug(restaurantData.name);
 
-    if (dto.slug && dto.slug !== restaurant.slug) {
-      await this.assertSlugAvailable(dto.slug);
+    // Every restaurant starts with the default departments (Cuisine, Bar).
+    if (!owner) {
+      return this.dataSource.transaction(async (manager) => {
+        const restaurant = await manager
+          .getRepository(Restaurant)
+          .save({ ...restaurantData, slug });
+        await this.departmentsService.createDefaults(manager, restaurant.id);
+        return restaurant;
+      });
     }
 
-    Object.assign(restaurant, dto);
-    const saved = await this.restaurantRepository.save(restaurant);
-    return this.withMrr(saved);
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertOwnerContactAvailable(manager, owner);
+      const restaurant = await manager.getRepository(Restaurant).save({ ...restaurantData, slug });
+      await this.departmentsService.createDefaults(manager, restaurant.id);
+      const savedOwner = await this.createOwner(manager, restaurant.id, owner);
+      return {
+        ...restaurant,
+        owner: { ...toOwnerSummary(savedOwner), accessCode: savedOwner.accessCode },
+      };
+    });
+  }
+
+  /**
+   * Updates the restaurant and, when `owner` is given, its OWNER account in
+   * the same transaction: patches the existing owner, or creates one (full
+   * details + password required) for a restaurant that has none yet.
+   */
+  async update(
+    id: string,
+    dto: UpdateRestaurantDto,
+  ): Promise<RestaurantWithOwner & RestaurantWithMrr> {
+    const { owner, ...restaurantData } = dto;
+    const restaurant = await this.findEntityOrFail(id);
+
+    if (restaurantData.slug && restaurantData.slug !== restaurant.slug) {
+      await this.assertSlugAvailable(restaurantData.slug);
+    }
+
+    Object.assign(restaurant, restaurantData);
+
+    if (!owner) {
+      const saved = await this.restaurantRepository.save(restaurant);
+      return this.withMrr(saved);
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const userRepository = manager.getRepository(User);
+      const existing = await userRepository.findOne({
+        where: { restaurantId: id, role: USER_ROLES.OWNER },
+      });
+
+      let savedOwner: User;
+      if (existing) {
+        await this.assertOwnerContactAvailable(manager, owner, existing);
+        const { password, ...ownerData } = owner;
+        Object.assign(existing, ownerData);
+        if (password) existing.password = await bcrypt.hash(password, 10);
+        savedOwner = await userRepository.save(existing);
+      } else {
+        const { first_name, last_name, email, phone, password } = owner;
+        if (!first_name || !last_name || !email || !phone || !password) {
+          throw new BadRequestException(
+            "Ce restaurant n'a pas encore de propriétaire : prénom, nom, email, téléphone et mot de passe sont requis.",
+          );
+        }
+        await this.assertOwnerContactAvailable(manager, owner);
+        savedOwner = await this.createOwner(manager, id, {
+          first_name,
+          last_name,
+          email,
+          phone,
+          password,
+        });
+      }
+
+      const saved = await manager.getRepository(Restaurant).save(restaurant);
+      return { ...this.withMrr(saved), owner: toOwnerSummary(savedOwner) };
+    });
+  }
+
+  /**
+   * Email and phone are both globally unique (email by product decision,
+   * phone for phone+code mobile login). `self` is the owner being edited,
+   * whose own current values don't count as a conflict.
+   */
+  private async assertOwnerContactAvailable(
+    manager: EntityManager,
+    owner: { email?: string; phone?: string },
+    self?: User,
+  ): Promise<void> {
+    const userRepository = manager.getRepository(User);
+
+    if (owner.email && owner.email !== self?.email) {
+      const taken = await userRepository.findOne({ where: { email: owner.email } });
+      if (taken && taken.id !== self?.id)
+        throw new ConflictException('Cet email est déjà utilisé.');
+    }
+    if (owner.phone && owner.phone !== self?.phone) {
+      const taken = await userRepository.findOne({ where: { phone: owner.phone } });
+      if (taken && taken.id !== self?.id)
+        throw new ConflictException('Ce numéro est déjà utilisé.');
+    }
+  }
+
+  private async createOwner(
+    manager: EntityManager,
+    restaurantId: string,
+    owner: CreateRestaurantOwnerDto,
+  ): Promise<User> {
+    return manager.getRepository(User).save({
+      ...owner,
+      password: await bcrypt.hash(owner.password, 10),
+      accessCode: generateAccessCode(),
+      role: USER_ROLES.OWNER,
+      restaurantId,
+      isActivate: true,
+      isAdmin: false,
+    });
+  }
+
+  /**
+   * A restaurant's rooms, for printing one QR code per room from the Super
+   * Admin restaurant list (cross-tenant: the caller has no tenant context).
+   */
+  async findEmplacements(id: string): Promise<Pick<Emplacement, 'id' | 'name' | 'menuId'>[]> {
+    await this.findEntityOrFail(id);
+    const rooms = await this.dataSource.getRepository(Emplacement).find({
+      where: { restaurantId: id },
+      order: { order: 'ASC', name: 'ASC' },
+    });
+    return rooms.map((room) => ({ id: room.id, name: room.name, menuId: room.menuId ?? null }));
   }
 
   /** Throws if `slug` is reserved or already taken by another (non-deleted) restaurant. */

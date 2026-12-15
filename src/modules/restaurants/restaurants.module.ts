@@ -1,3 +1,4 @@
+import { DepartmentsModule } from '../departments/departments.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -25,6 +26,7 @@ import { StorageModule } from '@modules/storage/storage.module';
     AuthModule,
     StorageModule,
     ThrottlerModule,
+    DepartmentsModule,
   ],
   controllers: [RestaurantsController, PublicMenuController, PublicRestaurantController],
   providers: [RestaurantsService, SlugTenantResolverGuard],

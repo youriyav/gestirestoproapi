@@ -2,6 +2,9 @@ import { DataSource } from 'typeorm';
 import { Seeder } from 'typeorm-extension';
 import { MenuCategory } from '../../modules/menu/entities/menu-category.entity';
 import { MenuItem } from '../../modules/menu/entities/menu-item.entity';
+import { Menu } from '../../modules/menu/entities/menu.entity';
+import { MenuEntry } from '../../modules/menu/entities/menu-entry.entity';
+import { Restaurant } from '../../modules/restaurants/entities/restaurant.entity';
 
 interface CategorySeed {
   name: string;
@@ -160,12 +163,27 @@ const ITEMS: ItemSeed[] = [
   { categorySlug: 'plats', name: 'Sauce (extra)', price: 1500, unit: 'Suppl.' },
 ];
 
+/**
+ * Seeds the catalog of the oldest restaurant, with every dish in its default
+ * menu at the price below (prices live in menu entries, not on dishes).
+ */
 export class MenuSeeder implements Seeder {
   public async run(dataSource: DataSource): Promise<void> {
     const categoryRepository = dataSource.getRepository(MenuCategory);
     const itemRepository = dataSource.getRepository(MenuItem);
+    const menuRepository = dataSource.getRepository(Menu);
+    const entryRepository = dataSource.getRepository(MenuEntry);
 
-    const existingCategories = await categoryRepository.count();
+    const [restaurant] = await dataSource
+      .getRepository(Restaurant)
+      .find({ order: { createdAt: 'ASC' }, take: 1 });
+    if (!restaurant) {
+      console.log('No restaurant to seed a menu for, skipping...');
+      return;
+    }
+    const restaurantId = restaurant.id;
+
+    const existingCategories = await categoryRepository.count({ where: { restaurantId } });
 
     if (existingCategories > 0) {
       console.log('Menu already seeded, skipping...');
@@ -177,6 +195,7 @@ export class MenuSeeder implements Seeder {
       slug: category.slug,
       icon: category.icon,
       order: index,
+      restaurantId,
     }));
 
     const savedCategories = await categoryRepository.save(categoriesToInsert);
@@ -195,14 +214,31 @@ export class MenuSeeder implements Seeder {
       return {
         name: item.name,
         categoryId,
-        price: item.price,
+        restaurantId,
         unit: item.unit,
-        isAvailable: true,
         order,
       };
     });
 
-    await itemRepository.save(itemsToInsert);
+    const savedItems = await itemRepository.save(itemsToInsert);
+
+    const defaultMenu =
+      (await menuRepository.findOne({ where: { restaurantId, isDefault: true } })) ??
+      (await menuRepository.save(
+        menuRepository.create({ name: 'Menu principal', isDefault: true, order: 0, restaurantId }),
+      ));
+    await entryRepository.save(
+      savedItems.map((saved, index) =>
+        entryRepository.create({
+          restaurantId,
+          menuId: defaultMenu.id,
+          menuItemId: saved.id,
+          price: ITEMS[index].price,
+          isAvailable: true,
+          order: saved.order,
+        }),
+      ),
+    );
 
     console.log(
       `Menu seeded successfully: ${savedCategories.length} categories, ${itemsToInsert.length} items.`,
