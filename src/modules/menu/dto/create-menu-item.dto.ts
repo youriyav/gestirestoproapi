@@ -120,6 +120,15 @@ export class CreateMenuItemDto {
   stockItemId?: string;
 
   @ApiPropertyOptional({
+    description:
+      'Create (or reuse, if one has the same name) a stock item for this dish and link it. Ignored when stockItemId is given or the dish is already linked.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  trackStock?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Quantity of the linked stock item consumed per sale of this dish',
     example: 1,
     default: 1,

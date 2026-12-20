@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 import { StockItem } from './entities/stock-item.entity';
 import { StockMovement } from './entities/stock-movement.entity';
+import { CashierStock } from './entities/cashier-stock.entity';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
 import { UpdateStockItemDto } from './dto/update-stock-item.dto';
 import { CreateStockMovementDto } from './dto/create-stock-movement.dto';
@@ -93,6 +94,38 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     return this.updateScoped(id, dto);
   }
 
+  /** Le produit de ce nom s'il existe déjà (l'index unique l'impose), sinon il est créé. */
+  async findOrCreateByName(name: string): Promise<StockItem> {
+    const existing = await this.stockItemRepository.findOne({
+      where: { name, ...this.scope() } as FindOptionsWhere<StockItem>,
+    });
+    if (existing) return existing;
+    return this.saveScoped({ name, unit: 'unité', alertThreshold: 0, costPerUnit: null });
+  }
+
+  /**
+   * Suppression douce d'un produit de stock. Refusée tant qu'un caissier en détient
+   * encore ; les plats liés sont détachés (ils restent vendables, sans décompte).
+   */
+  async remove(id: string): Promise<void> {
+    await this.findOneScopedOrFail(id);
+    await this.dataSource.transaction(async (manager) => {
+      const held = await manager
+        .getRepository(CashierStock)
+        .createQueryBuilder('cs')
+        .where('cs.stockItemId = :id AND cs.quantity <> 0', { id })
+        .getCount();
+      if (held > 0) {
+        throw new ConflictException(
+          'Des caissiers détiennent encore ce produit : récupérez-le d\'abord avec "Retour".',
+        );
+      }
+      await manager.getRepository(CashierStock).delete({ stockItemId: id });
+      await manager.query('UPDATE "menu_items" SET "stock_item_id" = NULL WHERE "stock_item_id" = $1', [id]);
+      await manager.getRepository(StockItem).softDelete({ id });
+    });
+  }
+
   /** Manual endpoint entry point — owns its own transaction. */
   async recordMovement(stockItemId: string, dto: CreateStockMovementDto): Promise<StockMovement> {
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
@@ -149,7 +182,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
    * sales, and it never refuses to apply a delta regardless of sign or
    * result (quantityOnHand is allowed to go negative).
    */
-  private async applyMovement(
+  async applyMovement(
     manager: EntityManager,
     p: {
       restaurantId: string;
@@ -161,7 +194,9 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     },
   ): Promise<{ movement: StockMovement; alert: AlertCandidate }> {
     const signedDelta =
-      p.type === StockMovementType.VENTE || p.type === StockMovementType.PERTE
+      p.type === StockMovementType.VENTE ||
+      p.type === StockMovementType.PERTE ||
+      p.type === StockMovementType.ATTRIBUTION
         ? -Math.abs(p.quantity)
         : Math.abs(p.quantity);
 

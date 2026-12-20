@@ -76,7 +76,10 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       await this.departmentsService.assertBelongsToRestaurant(createMenuItemDto.departmentId);
     }
 
-    const { menus, price, isAvailable, ...catalog } = createMenuItemDto;
+    const { menus, price, isAvailable, trackStock, ...catalog } = createMenuItemDto;
+    if (trackStock && !catalog.stockItemId) {
+      catalog.stockItemId = (await this.stockService.findOrCreateByName(catalog.name)).id;
+    }
     // Menus are checked before the dish exists, so a bad menu id leaves nothing behind.
     if (menus) {
       await this.menusService.assertMenusExist(menus.map((placement) => placement.menuId));
@@ -119,7 +122,10 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       await this.departmentsService.assertBelongsToRestaurant(updateMenuItemDto.departmentId);
     }
 
-    const { price, isAvailable, ...catalog } = updateMenuItemDto;
+    const { price, isAvailable, trackStock, ...catalog } = updateMenuItemDto;
+    if (trackStock && !catalog.stockItemId && !item.stockItemId) {
+      catalog.stockItemId = (await this.stockService.findOrCreateByName(catalog.name ?? item.name)).id;
+    }
     if (Object.keys(catalog).length > 0) {
       await this.updateScoped(id, catalog);
     }

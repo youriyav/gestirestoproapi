@@ -8,7 +8,7 @@ import { TableOrderItem } from '../tables/entities/table-order-item.entity';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { StockItem } from '../stock/entities/stock-item.entity';
 import { StockMovement } from '../stock/entities/stock-movement.entity';
-import { StockService } from '../stock/stock.service';
+import { CashierStockService } from '../stock/cashier-stock.service';
 import { UsersService } from '../users/users.service';
 import { MailService } from '../mail/mail.service';
 import { ExpensesService } from '../expenses/expenses.service';
@@ -35,7 +35,7 @@ const createMockRepository = <T = any>(): MockRepository<T> => ({
 const RESTAURANT_A = 'restaurant-a';
 const CASHIER_ID = 'cashier-1';
 
-describe('SalesService + StockService (sale-time stock deduction)', () => {
+describe('SalesService (sale-time deduction from the seller\'s stock allocation)', () => {
   let salesService: SalesService;
   let saleRepository: MockRepository<Sale>;
   let tableRepository: MockRepository<Table>;
@@ -45,8 +45,7 @@ describe('SalesService + StockService (sale-time stock deduction)', () => {
   let orderItemManagerRepo: MockRepository<TableOrderItem>;
   let tableManagerRepo: MockRepository<Table>;
   let saleManagerRepo: MockRepository<Sale>;
-  let mailService: jest.Mocked<Pick<MailService, 'sendLowStockAlert'>>;
-  let usersService: jest.Mocked<Pick<UsersService, 'findAllScoped'>>;
+  let cashierStockService: { deductForSale: jest.Mock; settleForSale: jest.Mock };
   let expensesService: jest.Mocked<Pick<ExpensesService, 'sumForPeriod'>>;
   let departmentRows: { departmentId: string | null; name: string | null; amount: string }[];
 
@@ -88,8 +87,10 @@ describe('SalesService + StockService (sale-time stock deduction)', () => {
       getRestaurantIdOrThrow: jest.fn().mockReturnValue(RESTAURANT_A),
       getUserId: jest.fn().mockReturnValue(undefined),
     };
-    usersService = { findAllScoped: jest.fn().mockResolvedValue([]) };
-    mailService = { sendLowStockAlert: jest.fn() };
+    cashierStockService = {
+      deductForSale: jest.fn().mockResolvedValue(undefined),
+      settleForSale: jest.fn(async (_m: unknown, p: { deductions: unknown[] }) => p.deductions),
+    };
     expensesService = { sumForPeriod: jest.fn().mockResolvedValue({ total: 0, count: 0 }) };
     departmentRows = [];
     // Chainable query builder whose getRawMany returns departmentRows.
@@ -115,16 +116,12 @@ describe('SalesService + StockService (sale-time stock deduction)', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SalesService,
-        StockService,
+        { provide: CashierStockService, useValue: cashierStockService },
         { provide: getRepositoryToken(Sale), useValue: saleRepository },
         { provide: getRepositoryToken(Table), useValue: tableRepository },
         { provide: getRepositoryToken(TableOrderItem), useValue: createMockRepository() },
         { provide: getRepositoryToken(MenuItem), useValue: menuItemRepository },
-        { provide: getRepositoryToken(StockItem), useValue: createMockRepository() },
-        { provide: getRepositoryToken(StockMovement), useValue: createMockRepository() },
         { provide: getDataSourceToken(), useValue: dataSource },
-        { provide: UsersService, useValue: usersService },
-        { provide: MailService, useValue: mailService },
         { provide: ExpensesService, useValue: expensesService },
         { provide: getRepositoryToken(SaleItem), useValue: saleItemRepository },
         {
@@ -172,25 +169,10 @@ describe('SalesService + StockService (sale-time stock deduction)', () => {
     ]);
   });
 
-  it('decrements the linked stock item by quantity × stockQuantityPerSale and records a movement', async () => {
+  it("deducts quantity × stockQuantityPerSale from the seller's allocation, not the central stock", async () => {
     menuItemRepository.find!.mockResolvedValue([
       { id: 'menu-1', stockItemId: 'stock-1', stockQuantityPerSale: 2 },
     ]);
-    stockItemManagerRepo
-      .findOneOrFail!.mockResolvedValueOnce({
-        id: 'stock-1',
-        quantityOnHand: 20,
-        alertThreshold: 5,
-        name: 'Poulet',
-        unit: 'kg',
-      })
-      .mockResolvedValueOnce({
-        id: 'stock-1',
-        quantityOnHand: 14,
-        alertThreshold: 5,
-        name: 'Poulet',
-        unit: 'kg',
-      });
 
     const dto = {
       clientId: 'sale-1',
@@ -203,73 +185,51 @@ describe('SalesService + StockService (sale-time stock deduction)', () => {
     const sale = await salesService.create(dto, CASHIER_ID);
 
     expect(sale).toEqual(expect.objectContaining({ id: 'sale-1' }));
-    expect(stockItemManagerRepo.increment).toHaveBeenCalledWith(
-      { id: 'stock-1', restaurantId: RESTAURANT_A },
-      'quantityOnHand',
-      -6, // 3 × 2
-    );
-    expect(stockMovementManagerRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(cashierStockService.deductForSale).toHaveBeenCalledWith(
+      expect.anything(),
+      {
         restaurantId: RESTAURANT_A,
-        stockItemId: 'stock-1',
-        type: 'vente',
-        quantity: 6,
-        reason: null,
-      }),
+        cashierId: CASHIER_ID,
+        saleId: 'sale-1',
+        deductions: [{ stockItemId: 'stock-1', quantity: 6 }], // 3 × 2
+      },
     );
-    // 20 -> 14, both >= threshold(5): no crossing, no alert.
-    expect(mailService.sendLowStockAlert).not.toHaveBeenCalled();
+    // Le stock central ne bouge plus à la vente.
+    expect(stockItemManagerRepo.increment).not.toHaveBeenCalled();
+    expect(stockMovementManagerRepo.save).not.toHaveBeenCalled();
   });
 
-  it('never blocks the sale when the deduction pushes stock negative, and still alerts', async () => {
+  it('une vente de table ne décompte que ce que les ajouts n\'ont pas déjà réservé', async () => {
     menuItemRepository.find!.mockResolvedValue([
-      { id: 'menu-2', stockItemId: 'stock-2', stockQuantityPerSale: 1 },
+      { id: 'menu-1', stockItemId: 'stock-1', stockQuantityPerSale: 1 },
     ]);
-    stockItemManagerRepo
-      .findOneOrFail!.mockResolvedValueOnce({
-        id: 'stock-2',
-        quantityOnHand: 3,
-        alertThreshold: 0,
-        name: 'Frites',
-        unit: 'kg',
-      })
-      .mockResolvedValueOnce({
-        id: 'stock-2',
-        quantityOnHand: -2,
-        alertThreshold: 0,
-        name: 'Frites',
-        unit: 'kg',
-      });
-    usersService.findAllScoped.mockResolvedValue([{ email: 'owner@example.com' } as never]);
+    tableRepository.findOne!.mockResolvedValue({ id: 't3', restaurantId: RESTAURANT_A });
+    tableManagerRepo.findOne!.mockResolvedValue({ id: 't3', isVirtual: false });
+    cashierStockService.settleForSale.mockResolvedValue([]); // tout était déjà réservé
 
-    const dto = {
-      clientId: 'sale-2',
-      tableLabel: '5',
-      total: 10000,
-      printedAt: new Date().toISOString(),
-      items: [{ menuItemId: 'menu-2', name: 'Frites', unitPrice: 2000, quantity: 5 }],
-    } as never;
-
-    await expect(salesService.create(dto, CASHIER_ID)).resolves.toEqual(
-      expect.objectContaining({ id: 'sale-1' }),
+    await salesService.create(
+      {
+        clientId: 'sale-t3',
+        tableId: 't3',
+        tableLabel: '3',
+        total: 3000,
+        printedAt: new Date().toISOString(),
+        items: [{ menuItemId: 'menu-1', name: 'Coca', unitPrice: 1000, quantity: 3 }],
+      } as never,
+      CASHIER_ID,
     );
 
-    expect(stockItemManagerRepo.increment).toHaveBeenCalledWith(
-      { id: 'stock-2', restaurantId: RESTAURANT_A },
-      'quantityOnHand',
-      -5,
+    expect(cashierStockService.settleForSale).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tableId: 't3', deductions: [{ stockItemId: 'stock-1', quantity: 3 }] }),
     );
-    expect(stockMovementManagerRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({ stockItemId: 'stock-2', type: 'vente', quantity: 5 }),
-    );
-    // 3 -> -2, crossed below threshold(0): alert fires.
-    expect(mailService.sendLowStockAlert).toHaveBeenCalledWith(
-      'owner@example.com',
-      expect.objectContaining({ itemName: 'Frites', quantityOnHand: -2 }),
+    expect(cashierStockService.deductForSale).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ deductions: [] }),
     );
   });
 
-  it('is a no-op for a sale with no stock-linked items — restaurants with nothing tracked are unaffected', async () => {
+  it('passes no deductions for a sale with no stock-linked items — restaurants with nothing tracked are unaffected', async () => {
     const dto = {
       clientId: 'sale-3',
       tableLabel: '6',
@@ -283,8 +243,21 @@ describe('SalesService + StockService (sale-time stock deduction)', () => {
     );
 
     expect(menuItemRepository.find).not.toHaveBeenCalled();
-    expect(stockItemManagerRepo.increment).not.toHaveBeenCalled();
-    expect(stockMovementManagerRepo.save).not.toHaveBeenCalled();
+    expect(cashierStockService.deductForSale).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ deductions: [] }),
+    );
+  });
+
+  it('does not deduct again when a sale is replayed with the same clientId', async () => {
+    saleRepository.findOne!.mockResolvedValue({ id: 'sale-existing', items: [] });
+
+    await salesService.create(
+      { clientId: 'sale-1', tableLabel: '4', total: 0, printedAt: new Date().toISOString(), items: [] } as never,
+      CASHIER_ID,
+    );
+
+    expect(cashierStockService.deductForSale).not.toHaveBeenCalled();
   });
 
   it('records the payment method chosen at the till', async () => {

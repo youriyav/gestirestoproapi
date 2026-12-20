@@ -9,6 +9,8 @@ import { MenusService } from '../menu/menus.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
 import { User } from '../users/users.entity';
 import { Emplacement } from '../emplacements/entities/emplacement.entity';
+import { MenuItem } from '../menu/entities/menu-item.entity';
+import { CashierStockService } from '../stock/cashier-stock.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { USER_ROLES } from '@shared/enums/user-roles';
 
@@ -39,10 +41,19 @@ describe('TablesService', () => {
     resolveMenuIdForTable: jest.Mock;
     findEntry: jest.Mock;
   };
-  let tenantContext: jest.Mocked<Pick<TenantContextService, 'getRestaurantIdOrThrow'>>;
+  let tenantContext: jest.Mocked<Pick<TenantContextService, 'getRestaurantIdOrThrow' | 'getUserId'>>;
+  let menuItemRepository: MockRepository<MenuItem>;
+  let cashierStockService: { reserveForOrderItem: jest.Mock; releaseTable: jest.Mock };
 
   beforeEach(async () => {
-    tenantContext = { getRestaurantIdOrThrow: jest.fn().mockReturnValue(RESTAURANT_A) };
+    tenantContext = {
+      getRestaurantIdOrThrow: jest.fn().mockReturnValue(RESTAURANT_A),
+      getUserId: jest.fn().mockReturnValue('cashier-1'),
+    };
+    cashierStockService = {
+      reserveForOrderItem: jest.fn().mockResolvedValue(undefined),
+      releaseTable: jest.fn().mockResolvedValue(undefined),
+    };
     menusService = {
       resolveMenuIdsForTables: jest.fn(
         async (tables: { id: string }[]) => new Map(tables.map((t) => [t.id, 'default-menu'])),
@@ -58,6 +69,8 @@ describe('TablesService', () => {
         { provide: getRepositoryToken(User), useValue: createMockRepository() },
         { provide: getRepositoryToken(Emplacement), useValue: createMockRepository() },
         { provide: getRepositoryToken(TableOrderItem), useValue: createMockRepository() },
+        { provide: getRepositoryToken(MenuItem), useValue: createMockRepository() },
+        { provide: CashierStockService, useValue: cashierStockService },
         { provide: MenusService, useValue: menusService },
         {
           provide: DepartmentsService,
@@ -76,6 +89,7 @@ describe('TablesService', () => {
     userRepository = module.get(getRepositoryToken(User));
     emplacementRepository = module.get(getRepositoryToken(Emplacement));
     orderItemRepository = module.get(getRepositoryToken(TableOrderItem));
+    menuItemRepository = module.get(getRepositoryToken(MenuItem));
     orderItemRepository.find!.mockResolvedValue([]);
   });
 
@@ -491,11 +505,62 @@ describe('TablesService', () => {
 
       await service.clearOrder('t3');
 
+      expect(cashierStockService.releaseTable).toHaveBeenCalledWith(RESTAURANT_A, 't3');
+
       expect(tableRepository.update).toHaveBeenCalledWith(
         { id: 't3', restaurantId: RESTAURANT_A },
         { etat: 'libre' },
       );
       expect(tableRepository.softDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('addOrderItem — dotation du caissier', () => {
+    const table = { id: 't1', restaurantId: RESTAURANT_A, etat: 'occupee' };
+    const dto = { clientId: 'c1', menuItemId: 'item-1', name: 'Coca', unitPrice: 500, quantity: 3 };
+
+    beforeEach(() => {
+      tableRepository.findOne!.mockResolvedValue(table);
+      orderItemRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      orderItemRepository
+        .findOne!.mockResolvedValueOnce(null) // pas un rejeu
+        .mockResolvedValueOnce({ unitPrice: 500 }); // ligne déjà ouverte
+      menuItemRepository.findOne!.mockResolvedValue({ id: 'item-1', stockItemId: 'stock-1', stockQuantityPerSale: 2 });
+    });
+
+    it('un caissier qui ajoute fait baisser sa dotation (quantité × stockQuantityPerSale)', async () => {
+      await service.addOrderItem('t1', dto as never, USER_ROLES.CASHIER);
+      expect(cashierStockService.reserveForOrderItem).toHaveBeenCalledWith({
+        restaurantId: RESTAURANT_A,
+        cashierId: 'cashier-1',
+        tableId: 't1',
+        stockItemId: 'stock-1',
+        quantity: 6,
+      });
+    });
+
+    it('un retrait passe un delta négatif', async () => {
+      await service.addOrderItem('t1', { ...dto, quantity: -1 } as never, USER_ROLES.CASHIER);
+      expect(cashierStockService.reserveForOrderItem).toHaveBeenCalledWith(
+        expect.objectContaining({ quantity: -2 }),
+      );
+    });
+
+    it("un serveur ne touche aucune dotation", async () => {
+      await service.addOrderItem('t1', dto as never, USER_ROLES.SERVER);
+      expect(cashierStockService.reserveForOrderItem).not.toHaveBeenCalled();
+    });
+
+    it("un événement déjà reçu (rejeu hors-ligne) n'est pas recompté", async () => {
+      orderItemRepository.findOne!.mockReset();
+      orderItemRepository.findOne!.mockResolvedValue({ id: 'existing' });
+      await service.addOrderItem('t1', dto as never, USER_ROLES.CASHIER);
+      expect(cashierStockService.reserveForOrderItem).not.toHaveBeenCalled();
+    });
+
+    it("une erreur de dotation ne fait pas échouer l'ajout", async () => {
+      cashierStockService.reserveForOrderItem.mockRejectedValue(new Error('db'));
+      await expect(service.addOrderItem('t1', dto as never, USER_ROLES.CASHIER)).resolves.toBeDefined();
     });
   });
 });

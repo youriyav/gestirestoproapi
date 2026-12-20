@@ -43,7 +43,7 @@ describe('MenuItemsService', () => {
   let itemRepository: MockRepository<MenuItem>;
   let categoryRepository: MockRepository<MenuCategory>;
   let minioService: { uploadFile: jest.Mock; deleteFile: jest.Mock };
-  let stockService: { findOneScopedOrFail: jest.Mock };
+  let stockService: { findOneScopedOrFail: jest.Mock; findOrCreateByName: jest.Mock };
   let menusService: {
     assertMenusExist: jest.Mock;
     placeNewItem: jest.Mock;
@@ -67,7 +67,7 @@ describe('MenuItemsService', () => {
           provide: MinioService,
           useValue: { uploadFile: jest.fn(), deleteFile: jest.fn() },
         },
-        { provide: StockService, useValue: { findOneScopedOrFail: jest.fn() } },
+        { provide: StockService, useValue: { findOneScopedOrFail: jest.fn(), findOrCreateByName: jest.fn() } },
         {
           provide: MenusService,
           useValue: {
@@ -298,6 +298,50 @@ describe('MenuItemsService', () => {
       await service.create(dto as any);
 
       expect(stockService.findOneScopedOrFail).not.toHaveBeenCalled();
+    });
+
+    describe('trackStock', () => {
+      const arrange = () => {
+        categoryRepository.findOne!.mockResolvedValue({ id: 'cat-1', restaurantId: RESTAURANT_A });
+        itemRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+        itemRepository.findOne!.mockResolvedValue({ id: 'item-1', restaurantId: RESTAURANT_A });
+      };
+
+      it('creates/reuses a stock item named after the dish and links it', async () => {
+        arrange();
+        stockService.findOrCreateByName.mockResolvedValue({ id: 'stock-new' });
+
+        await service.create({ name: 'Coca', categoryId: 'cat-1', price: 500, trackStock: true } as any);
+
+        expect(stockService.findOrCreateByName).toHaveBeenCalledWith('Coca');
+        expect(itemRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ stockItemId: 'stock-new' }),
+        );
+        expect(itemRepository.create).toHaveBeenCalledWith(
+          expect.not.objectContaining({ trackStock: expect.anything() }),
+        );
+      });
+
+      it('is ignored when a stockItemId is given', async () => {
+        arrange();
+        stockService.findOneScopedOrFail.mockResolvedValue({ id: 'stock-1' });
+
+        await service.create({
+          name: 'Coca',
+          categoryId: 'cat-1',
+          price: 500,
+          stockItemId: 'stock-1',
+          trackStock: true,
+        } as any);
+
+        expect(stockService.findOrCreateByName).not.toHaveBeenCalled();
+      });
+
+      it('is not used when trackStock is absent', async () => {
+        arrange();
+        await service.create({ name: 'Coca', categoryId: 'cat-1', price: 500 } as any);
+        expect(stockService.findOrCreateByName).not.toHaveBeenCalled();
+      });
     });
   });
 

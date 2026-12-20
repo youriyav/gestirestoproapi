@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { Table } from './entities/table.entity';
@@ -15,6 +15,8 @@ import { TABLE_ETAT } from '@shared/enums/table-etat';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { MenusService } from '../menu/menus.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
+import { MenuItem } from '../menu/entities/menu-item.entity';
+import { CashierStockService } from '../stock/cashier-stock.service';
 
 export interface AggregatedOrderLine {
   menuItemId: string | null;
@@ -27,6 +29,8 @@ export interface AggregatedOrderLine {
 
 @Injectable()
 export class TablesService extends TenantScopedBaseService<Table> {
+  private readonly logger = new Logger(TablesService.name);
+
   constructor(
     @InjectRepository(Table)
     private readonly tableRepository: Repository<Table>,
@@ -36,6 +40,9 @@ export class TablesService extends TenantScopedBaseService<Table> {
     private readonly userRepository: Repository<User>,
     @InjectRepository(Emplacement)
     private readonly emplacementRepository: Repository<Emplacement>,
+    @InjectRepository(MenuItem)
+    private readonly menuItemRepository: Repository<MenuItem>,
+    private readonly cashierStockService: CashierStockService,
     private readonly menusService: MenusService,
     private readonly departmentsService: DepartmentsService,
     tenantContext: TenantContextService,
@@ -109,7 +116,41 @@ export class TablesService extends TenantScopedBaseService<Table> {
       );
     }
 
+    await this.reserveStock(tableId, dto, callerRole);
+
     return item;
+  }
+
+  /**
+   * Un caissier qui ajoute (ou retire) un plat relié à un produit de stock fait
+   * baisser (ou remonter) sa dotation tout de suite. Ne fait jamais échouer
+   * l'enregistrement de la commande : la file mobile abandonne les événements
+   * rejetés.
+   */
+  private async reserveStock(
+    tableId: string,
+    dto: AddTableOrderItemDto,
+    callerRole: USER_ROLES,
+  ): Promise<void> {
+    if (callerRole !== USER_ROLES.CASHIER || !dto.menuItemId) return;
+    try {
+      const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
+      const cashierId = this.tenantContext.getUserId();
+      if (!cashierId) return;
+      const menuItem = await this.menuItemRepository.findOne({
+        where: { id: dto.menuItemId, restaurantId },
+      });
+      if (!menuItem?.stockItemId) return;
+      await this.cashierStockService.reserveForOrderItem({
+        restaurantId,
+        cashierId,
+        tableId,
+        stockItemId: menuItem.stockItemId,
+        quantity: dto.quantity * menuItem.stockQuantityPerSale,
+      });
+    } catch (error) {
+      this.logger.error(`Dotation non mise à jour pour la table ${tableId}`, error as Error);
+    }
   }
 
   /**
@@ -218,6 +259,11 @@ export class TablesService extends TenantScopedBaseService<Table> {
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
     const table = await this.findOneScopedOrFail(tableId);
 
+    try {
+      await this.cashierStockService.releaseTable(restaurantId, tableId);
+    } catch (error) {
+      this.logger.error(`Dotation non remise pour la table ${tableId}`, error as Error);
+    }
     await this.orderItemRepository.delete({ restaurantId, tableId });
     if (table.isVirtual) {
       // A virtual table only exists for its order: no order, no table.

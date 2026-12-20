@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { StockService } from './stock.service';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
@@ -62,6 +62,16 @@ export class StockController {
   ): Promise<CustomApiResponse<StockItem>> {
     const item = await this.stockService.update(id, dto);
     return { success: true, data: item };
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete a stock item (refused while cashiers still hold some)' })
+  @ApiParam({ name: 'id', description: 'Stock item ID (UUID)' })
+  @ApiResponse({ status: 409, description: 'Cashiers still hold this item.' })
+  async remove(@Param('id') id: string): Promise<CustomApiResponse<null>> {
+    await this.stockService.remove(id);
+    return { success: true };
   }
 
   @Get(':id/movements')

@@ -7,11 +7,14 @@ import { Emplacement } from '../emplacements/entities/emplacement.entity';
 import { TablesController } from './tables.controller';
 import { TablesService } from './tables.service';
 import { MenuModule } from '../menu/menu.module';
+import { StockModule } from '../stock/stock.module';
+import { MenuItem } from '../menu/entities/menu-item.entity';
 import { DepartmentsModule } from '../departments/departments.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Table, TableOrderItem, User, Emplacement]),
+    TypeOrmModule.forFeature([Table, TableOrderItem, User, Emplacement, MenuItem]),
+    StockModule,
     MenuModule,
     DepartmentsModule,
   ],

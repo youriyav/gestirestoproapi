@@ -14,7 +14,8 @@ import { TenantContextService } from '@shared/tenant-context/tenant-context.serv
 import { TABLE_ETAT } from '@shared/enums/table-etat';
 import { PAYMENT_METHOD } from '@shared/enums/payment-method';
 import { clampClientTimestamp } from '@shared/utils/client-timestamp';
-import { StockService, StockDeduction, AlertCandidate } from '@modules/stock/stock.service';
+import { StockDeduction } from '@modules/stock/stock.service';
+import { CashierStockService } from '@modules/stock/cashier-stock.service';
 import { ExpensesService } from '@modules/expenses/expenses.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
 
@@ -60,7 +61,7 @@ export class SalesService extends TenantScopedBaseService<Sale> {
     private readonly menuItemRepository: Repository<MenuItem>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
-    private readonly stockService: StockService,
+    private readonly cashierStockService: CashierStockService,
     private readonly expensesService: ExpensesService,
     private readonly departmentsService: DepartmentsService,
     tenantContext: TenantContextService,
@@ -130,7 +131,7 @@ export class SalesService extends TenantScopedBaseService<Sale> {
       ];
     });
 
-    const { sale, alerts } = await this.dataSource.transaction(async (manager) => {
+    const sale = await this.dataSource.transaction(async (manager) => {
       // Everything that must commit-or-rollback together as one unit goes
       // through manager.getRepository(X) here, not the saveScoped()/*Scoped
       // helpers (those write through the constructor-injected,
@@ -176,17 +177,24 @@ export class SalesService extends TenantScopedBaseService<Sale> {
         }
       }
 
-      const alerts: AlertCandidate[] = await this.stockService.deductForSale(manager, {
+      // La vente se déduit de la dotation de celui qui encaisse, pas du stock
+      // central (qui ne bouge qu'à l'attribution / au retour).
+      await this.cashierStockService.deductForSale(manager, {
         restaurantId,
-        deductions,
+        cashierId,
+        saleId: savedSale.id,
+        // Table : ce que les ajouts ont déjà retiré de la dotation n'est pas décompté une seconde fois.
+        deductions: dto.tableId
+          ? await this.cashierStockService.settleForSale(manager, {
+              restaurantId,
+              tableId: dto.tableId,
+              deductions,
+            })
+          : deductions,
       });
 
-      return { sale: savedSale, alerts };
+      return savedSale;
     });
-
-    // After commit, never inside the transaction — an email for a movement
-    // that a later failure then rolls back would be a real bug.
-    await this.stockService.sendLowStockAlertsIfNeeded(alerts);
 
     return sale;
   }
