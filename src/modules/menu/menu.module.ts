@@ -14,6 +14,8 @@ import { MenusService } from './menus.service';
 import { Emplacement } from '../emplacements/entities/emplacement.entity';
 import { StorageModule } from '../storage/storage.module';
 import { StockModule } from '../stock/stock.module';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
+import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
 import { DepartmentsModule } from '../departments/departments.module';
 
 @Module({
@@ -25,6 +27,8 @@ import { DepartmentsModule } from '../departments/departments.module';
       MenuEntry,
       MenuCategoryLink,
       Emplacement,
+      RecipeIngredient,
+      RecipePortion,
     ]),
     StorageModule,
     StockModule,

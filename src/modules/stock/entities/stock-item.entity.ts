@@ -1,6 +1,7 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../../shared/entities/base.entity';
 import { Restaurant } from '../../restaurants/entities/restaurant.entity';
+import { StockItemKind } from '../../../shared/enums/stock-item-kind';
 import { decimalTransformer } from '../../../shared/utils/decimal.transformer';
 
 @Entity({ name: 'stock_items' })
@@ -19,13 +20,16 @@ export class StockItem extends BaseEntity {
   @Column()
   unit: string;
 
+  @Column({ type: 'varchar', default: StockItemKind.FINISHED })
+  kind: StockItemKind;
+
   // Only ever changes via a StockMovement (see StockService.applyMovement) —
   // never written directly by create()/update().
   @Column({
     name: 'quantity_on_hand',
     type: 'decimal',
-    precision: 12,
-    scale: 3,
+    precision: 14,
+    scale: 6,
     default: 0,
     transformer: decimalTransformer,
   })

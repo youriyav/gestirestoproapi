@@ -138,7 +138,7 @@ describe('StockService — remove', () => {
     const itemRepo = { softDelete: jest.fn() };
     const manager = {
       getRepository: jest.fn((e: unknown) => (e === CashierStock ? cashierRepo : itemRepo)),
-      query: jest.fn(),
+      query: jest.fn().mockResolvedValue([]),
     };
     const module = await Test.createTestingModule({
       providers: [

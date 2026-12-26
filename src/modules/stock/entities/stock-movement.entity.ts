@@ -26,7 +26,7 @@ export class StockMovement extends BaseEntity {
   type: StockMovementType;
 
   // Always positive — the sign is implied by `type` (see StockMovementType).
-  @Column({ type: 'decimal', precision: 12, scale: 3, transformer: decimalTransformer })
+  @Column({ type: 'decimal', precision: 14, scale: 6, transformer: decimalTransformer })
   quantity: number;
 
   @Column({ type: 'varchar', nullable: true })
@@ -40,4 +40,18 @@ export class StockMovement extends BaseEntity {
   @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'created_by_user_id' })
   createdByUser?: User | null;
+
+  // Consommation d'une recette (null pour les autres mouvements) : le plat, la
+  // table et le nombre de portions. `settledAt` : la table a été payée ou vidée.
+  @Column({ name: 'menu_item_id', type: 'uuid', nullable: true })
+  menuItemId?: string | null;
+
+  @Column({ name: 'table_id', type: 'uuid', nullable: true })
+  tableId?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  portions?: number | null;
+
+  @Column({ name: 'settled_at', type: 'timestamp', nullable: true })
+  settledAt?: Date | null;
 }

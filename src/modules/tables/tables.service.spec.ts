@@ -11,6 +11,7 @@ import { User } from '../users/users.entity';
 import { Emplacement } from '../emplacements/entities/emplacement.entity';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { CashierStockService } from '../stock/cashier-stock.service';
+import { RecipeConsumptionService } from '../recipes/recipe-consumption.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { USER_ROLES } from '@shared/enums/user-roles';
 
@@ -72,6 +73,10 @@ describe('TablesService', () => {
         { provide: getRepositoryToken(MenuItem), useValue: createMockRepository() },
         { provide: CashierStockService, useValue: cashierStockService },
         { provide: MenusService, useValue: menusService },
+        {
+          provide: RecipeConsumptionService,
+          useValue: { applyOrderDelta: jest.fn(), releaseTable: jest.fn() },
+        },
         {
           provide: DepartmentsService,
           useValue: {

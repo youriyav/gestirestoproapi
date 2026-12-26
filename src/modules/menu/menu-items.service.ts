@@ -1,14 +1,17 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
 import { MenuItem } from './entities/menu-item.entity';
 import { MenuCategory } from './entities/menu-category.entity';
+import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
 import { CreateMenuItemDto } from './dto/create-menu-item.dto';
 import { UpdateMenuItemDto } from './dto/update-menu-item.dto';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { MinioService } from '@modules/storage/minio.service';
 import { StockService } from '@modules/stock/stock.service';
+import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { MENU_IMAGE_UPLOAD_PATH } from './menu.constants';
 import { CatalogPrice, MenuPlacement, MenusService } from './menus.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
@@ -31,6 +34,10 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     private readonly itemRepository: Repository<MenuItem>,
     @InjectRepository(MenuCategory)
     private readonly categoryRepository: Repository<MenuCategory>,
+    @InjectRepository(RecipeIngredient)
+    private readonly recipeRepository: Repository<RecipeIngredient>,
+    @InjectRepository(RecipePortion)
+    private readonly portionRepository: Repository<RecipePortion>,
     private readonly minioService: MinioService,
     private readonly stockService: StockService,
     private readonly menusService: MenusService,
@@ -70,7 +77,7 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     }
 
     if (createMenuItemDto.stockItemId) {
-      await this.stockService.findOneScopedOrFail(createMenuItemDto.stockItemId);
+      await this.assertFinishedProduct(createMenuItemDto.stockItemId);
     }
     if (createMenuItemDto.departmentId) {
       await this.departmentsService.assertBelongsToRestaurant(createMenuItemDto.departmentId);
@@ -111,11 +118,22 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       }
     }
 
+    // Un plat à recette ne peut pas en plus être relié à un produit fini.
+    if (
+      (updateMenuItemDto.stockItemId || updateMenuItemDto.trackStock) &&
+      (await this.hasRecipe(item.restaurantId, id))
+    ) {
+      throw new ConflictException(
+        'Ce plat a une recette : retirez-la (page Recettes) avant de le relier à un produit de stock.',
+      );
+    }
+
     // Without this, a menu item could reference another restaurant's stock
     // item by guessing a UUID — findOneScopedOrFail 404s if it's not this
     // tenant's. Skipped when the field is absent or explicitly cleared.
-    if (updateMenuItemDto.stockItemId) {
-      await this.stockService.findOneScopedOrFail(updateMenuItemDto.stockItemId);
+    // An unchanged link is left alone, so editing the dish never fails on it.
+    if (updateMenuItemDto.stockItemId && updateMenuItemDto.stockItemId !== item.stockItemId) {
+      await this.assertFinishedProduct(updateMenuItemDto.stockItemId);
     }
     // Same for a department: never another restaurant's. null clears it.
     if (updateMenuItemDto.departmentId) {
@@ -168,6 +186,25 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     item.imageObjectKey = result.objectKey;
     await this.itemRepository.save(item);
     return this.findCatalogItemOrFail(id);
+  }
+
+  /** Its own recipe, or a portion of another dish's. */
+  private async hasRecipe(restaurantId: string, menuItemId: string): Promise<boolean> {
+    const where = { restaurantId, menuItemId };
+    return (
+      (await this.recipeRepository.count({ where })) > 0 ||
+      (await this.portionRepository.count({ where })) > 0
+    );
+  }
+
+  /** 404 if it isn't this restaurant's; kitchen ingredients go through recipes. */
+  private async assertFinishedProduct(stockItemId: string): Promise<void> {
+    const stockItem = await this.stockService.findOneScopedOrFail(stockItemId);
+    if (stockItem?.kind === StockItemKind.INGREDIENT) {
+      throw new ConflictException(
+        'Un ingrédient de cuisine ne se lie pas directement à un plat : utilisez la page Recettes.',
+      );
+    }
   }
 
   private async findCatalogItemOrFail(id: string): Promise<CatalogMenuItem> {

@@ -1,9 +1,12 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 import { StockItem } from './entities/stock-item.entity';
 import { StockMovement } from './entities/stock-movement.entity';
 import { CashierStock } from './entities/cashier-stock.entity';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
+import { convertQuantity } from '@shared/utils/units';
+import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
 import { UpdateStockItemDto } from './dto/update-stock-item.dto';
 import { CreateStockMovementDto } from './dto/create-stock-movement.dto';
@@ -66,6 +69,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       where: { restaurantId, stockItemId },
       relations: ['createdByUser'],
       order: { createdAt: 'DESC' },
+      take: 200,
     });
 
     // Never return the raw User relation — only the fields safe to display.
@@ -85,13 +89,54 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     return this.saveScoped({
       name: dto.name,
       unit: dto.unit,
+      kind: dto.kind ?? StockItemKind.FINISHED,
       alertThreshold: dto.alertThreshold ?? 0,
       costPerUnit: dto.costPerUnit ?? null,
     });
   }
 
   async update(id: string, dto: UpdateStockItemDto): Promise<StockItem> {
+    if (dto.unit !== undefined || dto.kind !== undefined) {
+      const item = await this.findOneScopedOrFail(id);
+      if (dto.unit !== undefined) await this.assertUnitFitsRecipes(item, dto.unit);
+      if (dto.kind !== undefined && dto.kind !== item.kind) await this.assertKindCanChange(id, dto.kind);
+    }
     return this.updateScoped(id, dto);
+  }
+
+  /** Un produit ne change de type que s'il n'est plus utilisé comme l'ancien. */
+  private async assertKindCanChange(id: string, kind: StockItemKind): Promise<void> {
+    if (kind === StockItemKind.FINISHED) {
+      const used: unknown[] = await this.dataSource.query(
+        'SELECT 1 FROM "recipe_ingredients" ri JOIN "menu_items" mi ON mi."id" = ri."menu_item_id" WHERE ri."stock_item_id" = $1 AND mi."deletedAt" IS NULL LIMIT 1',
+        [id],
+      );
+      if (used.length > 0) {
+        throw new ConflictException("Ce produit entre dans une recette : retirez-l'en d'abord.");
+      }
+      return;
+    }
+    const used: unknown[] = await this.dataSource.query(
+      'SELECT 1 FROM "menu_items" WHERE "stock_item_id" = $1 AND "deletedAt" IS NULL UNION ALL SELECT 1 FROM "cashier_stock" WHERE "stock_item_id" = $1 AND "quantity" <> 0 LIMIT 1',
+      [id],
+    );
+    if (used.length > 0) {
+      throw new ConflictException(
+        'Ce produit est lié à un article du menu ou détenu par un caissier : il reste un produit fini.',
+      );
+    }
+  }
+
+  private async assertUnitFitsRecipes(item: StockItem, unit: string): Promise<void> {
+    if (unit === item.unit) return;
+    const lines = await this.dataSource
+      .getRepository(RecipeIngredient)
+      .find({ where: { restaurantId: item.restaurantId, stockItemId: item.id } });
+    if (lines.some((line) => convertQuantity(line.quantity, line.unit, unit) === null)) {
+      throw new BadRequestException(
+        `Des recettes utilisent ce produit avec une unité incompatible avec « ${unit} ».`,
+      );
+    }
   }
 
   /** Le produit de ce nom s'il existe déjà (l'index unique l'impose), sinon il est créé. */
@@ -99,13 +144,16 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     const existing = await this.stockItemRepository.findOne({
       where: { name, ...this.scope() } as FindOptionsWhere<StockItem>,
     });
+    if (existing?.kind === StockItemKind.INGREDIENT) {
+      throw new ConflictException(`« ${name} » est un ingrédient de cuisine : utilisez une recette.`);
+    }
     if (existing) return existing;
     return this.saveScoped({ name, unit: 'unité', alertThreshold: 0, costPerUnit: null });
   }
 
   /**
    * Suppression douce d'un produit de stock. Refusée tant qu'un caissier en détient
-   * encore ; les plats liés sont détachés (ils restent vendables, sans décompte).
+   * encore ou qu'une recette l'utilise ; les plats liés sont détachés (ils restent vendables, sans décompte).
    */
   async remove(id: string): Promise<void> {
     await this.findOneScopedOrFail(id);
@@ -120,6 +168,17 @@ export class StockService extends TenantScopedBaseService<StockItem> {
           'Des caissiers détiennent encore ce produit : récupérez-le d\'abord avec "Retour".',
         );
       }
+      const dishes: { name: string }[] = await manager.query(
+        'SELECT mi."name" FROM "recipe_ingredients" ri JOIN "menu_items" mi ON mi."id" = ri."menu_item_id" WHERE ri."stock_item_id" = $1 AND mi."deletedAt" IS NULL ORDER BY mi."name"',
+        [id],
+      );
+      if (dishes.length > 0) {
+        throw new ConflictException(
+          `Ce produit entre dans la recette de : ${dishes.map((dish) => dish.name).join(', ')}. Retirez-le d'abord de ces recettes.`,
+        );
+      }
+      // Restent au plus les recettes de plats supprimés.
+      await manager.query('DELETE FROM "recipe_ingredients" WHERE "stock_item_id" = $1', [id]);
       await manager.getRepository(CashierStock).delete({ stockItemId: id });
       await manager.query('UPDATE "menu_items" SET "stock_item_id" = NULL WHERE "stock_item_id" = $1', [id]);
       await manager.getRepository(StockItem).softDelete({ id });
@@ -191,6 +250,10 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       quantity: number;
       reason: string | null;
       createdByUserId: string | null;
+      // Consommation de recette uniquement.
+      menuItemId?: string;
+      tableId?: string | null;
+      portions?: number;
     },
   ): Promise<{ movement: StockMovement; alert: AlertCandidate }> {
     const signedDelta =
@@ -223,6 +286,9 @@ export class StockService extends TenantScopedBaseService<StockItem> {
         quantity: Math.abs(p.quantity),
         reason: p.reason,
         createdByUserId: p.createdByUserId,
+        menuItemId: p.menuItemId ?? null,
+        tableId: p.tableId ?? null,
+        portions: p.portions ?? null,
       }),
     );
 

@@ -6,6 +6,8 @@ import { MenuItemsService } from './menu-items.service';
 import { MenuItem } from './entities/menu-item.entity';
 import { MenuCategory } from './entities/menu-category.entity';
 import { MinioService } from '@modules/storage/minio.service';
+import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
 import { StockService } from '@modules/stock/stock.service';
 import { MENU_IMAGE_UPLOAD_PATH } from './menu.constants';
 import { MenusService } from './menus.service';
@@ -63,6 +65,8 @@ describe('MenuItemsService', () => {
         MenuItemsService,
         { provide: getRepositoryToken(MenuItem), useValue: createMockRepository() },
         { provide: getRepositoryToken(MenuCategory), useValue: createMockRepository() },
+        { provide: getRepositoryToken(RecipePortion), useValue: { count: jest.fn().mockResolvedValue(0) } },
+        { provide: getRepositoryToken(RecipeIngredient), useValue: { count: jest.fn().mockResolvedValue(0) } },
         {
           provide: MinioService,
           useValue: { uploadFile: jest.fn(), deleteFile: jest.fn() },

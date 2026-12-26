@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { StockItemKind } from '@shared/enums/stock-item-kind';
 
 // Deliberately no `quantityOnHand` field: every stock item is created at 0
 // and the operator records a RECEPTION movement for the starting count —
@@ -15,6 +16,15 @@ export class CreateStockItemDto {
   @IsNotEmpty()
   @IsString()
   unit: string;
+
+  @ApiPropertyOptional({
+    description: 'Kitchen ingredient (used by recipes) or finished product (sold as is)',
+    enum: StockItemKind,
+    default: StockItemKind.FINISHED,
+  })
+  @IsOptional()
+  @IsIn(Object.values(StockItemKind))
+  kind?: StockItemKind;
 
   @ApiPropertyOptional({ description: 'Alert threshold — below this, the item is "low stock"', example: 5, default: 0 })
   @IsOptional()

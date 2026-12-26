@@ -10,6 +10,7 @@ import { MenuModule } from '../menu/menu.module';
 import { StockModule } from '../stock/stock.module';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { DepartmentsModule } from '../departments/departments.module';
+import { RecipesModule } from '../recipes/recipes.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { DepartmentsModule } from '../departments/departments.module';
     StockModule,
     MenuModule,
     DepartmentsModule,
+    RecipesModule,
   ],
   controllers: [TablesController],
   providers: [TablesService],

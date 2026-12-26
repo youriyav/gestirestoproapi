@@ -11,6 +11,7 @@ import {
   CashierResetDto,
   CashierSetQuantityDto,
 } from './dto/cashier-allocation.dto';
+import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { StockMovementType } from '@shared/enums/stock-movement-type';
 import { CashierStockMovementType } from '@shared/enums/cashier-stock-movement-type';
 import { USER_ROLES } from '@shared/enums/user-roles';
@@ -66,7 +67,8 @@ export class CashierStockService {
     const userId = this.tenantContext.getUserId() ?? null;
 
     const { alert } = await this.dataSource.transaction(async (manager) => {
-      await this.assertCashierAndItem(manager, restaurantId, dto.cashierId, dto.stockItemId);
+      const item = await this.assertCashierAndItem(manager, restaurantId, dto.cashierId, dto.stockItemId);
+      this.assertFinishedProduct(item);
       const result = await this.stockService.applyMovement(manager, {
         restaurantId,
         stockItemId: dto.stockItemId,
@@ -193,7 +195,9 @@ export class CashierStockService {
     const userId = this.tenantContext.getUserId() ?? null;
 
     const alert = await this.dataSource.transaction(async (manager) => {
-      await this.assertCashierAndItem(manager, restaurantId, dto.cashierId, dto.stockItemId);
+      const item = await this.assertCashierAndItem(manager, restaurantId, dto.cashierId, dto.stockItemId);
+      // Ramener à 0 reste possible, quel que soit le type.
+      if (dto.quantity > 0) this.assertFinishedProduct(item);
       return this.applyTarget(manager, {
         restaurantId,
         userId,
@@ -509,7 +513,7 @@ export class CashierStockService {
     restaurantId: string,
     cashierId: string,
     stockItemId: string,
-  ): Promise<void> {
+  ): Promise<StockItem> {
     const cashier = await manager
       .getRepository(User)
       .findOne({ where: { id: cashierId, restaurantId } });
@@ -520,6 +524,13 @@ export class CashierStockService {
       .getRepository(StockItem)
       .findOne({ where: { id: stockItemId, restaurantId } });
     if (!item) throw new NotFoundException('Produit de stock introuvable.');
+    return item;
+  }
+
+  private assertFinishedProduct(item: StockItem): void {
+    if (item.kind === StockItemKind.INGREDIENT) {
+      throw new BadRequestException('Un ingrédient de cuisine ne se donne pas en dotation à un caissier.');
+    }
   }
 
   /** Ajoute [delta] (signé) au solde, en créant la ligne si besoin — atomique, sans lecture préalable. */

@@ -49,6 +49,11 @@ import { ExpensesModule } from 'src/modules/expenses/expenses.module';
 import { Expense } from 'src/modules/expenses/entities/expense.entity';
 import { DepartmentsModule } from 'src/modules/departments/departments.module';
 import { Department } from 'src/modules/departments/entities/department.entity';
+import { RecipesModule } from 'src/modules/recipes/recipes.module';
+import { RecipeIngredient } from 'src/modules/recipes/entities/recipe-ingredient.entity';
+import { StockCount } from 'src/modules/stock/entities/stock-count.entity';
+import { StockCountLine } from 'src/modules/stock/entities/stock-count-line.entity';
+import { RecipePortion } from 'src/modules/recipes/entities/recipe-portion.entity';
 import { TenantContextModule } from '@shared/tenant-context/tenant-context.module';
 import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context.guard';
 
@@ -119,6 +124,10 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
             CashierStockMovement,
             Expense,
             Department,
+            RecipeIngredient,
+            RecipePortion,
+            StockCount,
+            StockCountLine,
           ],
           migrations: [__dirname + 'database/migration/**/*{.js,.ts}'],
           migrationsRun: false,
@@ -159,6 +168,7 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
     StockModule,
     ExpensesModule,
     DepartmentsModule,
+    RecipesModule,
   ],
   controllers: [AppController],
   providers: [

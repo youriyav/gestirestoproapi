@@ -14,6 +14,7 @@ import { MailService } from '../mail/mail.service';
 import { ExpensesService } from '../expenses/expenses.service';
 import { DepartmentsService } from '../departments/departments.service';
 import { SaleItem } from './entities/sale-item.entity';
+import { RecipeConsumptionService } from '../recipes/recipe-consumption.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { PAYMENT_METHOD } from '@shared/enums/payment-method';
 import { BadRequestException } from '@nestjs/common';
@@ -117,6 +118,10 @@ describe('SalesService (sale-time deduction from the seller\'s stock allocation)
       providers: [
         SalesService,
         { provide: CashierStockService, useValue: cashierStockService },
+        {
+          provide: RecipeConsumptionService,
+          useValue: { settleForSale: jest.fn().mockResolvedValue([]), sendAlerts: jest.fn() },
+        },
         { provide: getRepositoryToken(Sale), useValue: saleRepository },
         { provide: getRepositoryToken(Table), useValue: tableRepository },
         { provide: getRepositoryToken(TableOrderItem), useValue: createMockRepository() },

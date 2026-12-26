@@ -17,6 +17,7 @@ import { MenusService } from '../menu/menus.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { CashierStockService } from '../stock/cashier-stock.service';
+import { orderedAtFromClientId, RecipeConsumptionService } from '../recipes/recipe-consumption.service';
 
 export interface AggregatedOrderLine {
   menuItemId: string | null;
@@ -45,6 +46,7 @@ export class TablesService extends TenantScopedBaseService<Table> {
     private readonly cashierStockService: CashierStockService,
     private readonly menusService: MenusService,
     private readonly departmentsService: DepartmentsService,
+    private readonly recipeConsumptionService: RecipeConsumptionService,
     tenantContext: TenantContextService,
   ) {
     super(tableRepository, tenantContext);
@@ -117,6 +119,7 @@ export class TablesService extends TenantScopedBaseService<Table> {
     }
 
     await this.reserveStock(tableId, dto, callerRole);
+    await this.consumeRecipe(tableId, dto);
 
     return item;
   }
@@ -150,6 +153,25 @@ export class TablesService extends TenantScopedBaseService<Table> {
       });
     } catch (error) {
       this.logger.error(`Dotation non mise à jour pour la table ${tableId}`, error as Error);
+    }
+  }
+
+  /**
+   * Sort (ou remet) les ingrédients de la recette du plat, quel que soit le rôle.
+   * Ne fait jamais échouer la commande : le paiement rattrape ce qui manque.
+   */
+  private async consumeRecipe(tableId: string, dto: AddTableOrderItemDto): Promise<void> {
+    if (!dto.menuItemId) return;
+    try {
+      await this.recipeConsumptionService.applyOrderDelta({
+        restaurantId: this.tenantContext.getRestaurantIdOrThrow(),
+        tableId,
+        menuItemId: dto.menuItemId,
+        delta: dto.quantity,
+        orderedAt: orderedAtFromClientId(dto.clientId),
+      });
+    } catch (error) {
+      this.logger.error(`Recette non décomptée pour la table ${tableId}`, error as Error);
     }
   }
 
@@ -263,6 +285,11 @@ export class TablesService extends TenantScopedBaseService<Table> {
       await this.cashierStockService.releaseTable(restaurantId, tableId);
     } catch (error) {
       this.logger.error(`Dotation non remise pour la table ${tableId}`, error as Error);
+    }
+    try {
+      await this.recipeConsumptionService.releaseTable(restaurantId, tableId);
+    } catch (error) {
+      this.logger.error(`Ingrédients non remis en stock pour la table ${tableId}`, error as Error);
     }
     await this.orderItemRepository.delete({ restaurantId, tableId });
     if (table.isVirtual) {

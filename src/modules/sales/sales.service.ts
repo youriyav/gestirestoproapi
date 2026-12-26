@@ -14,7 +14,8 @@ import { TenantContextService } from '@shared/tenant-context/tenant-context.serv
 import { TABLE_ETAT } from '@shared/enums/table-etat';
 import { PAYMENT_METHOD } from '@shared/enums/payment-method';
 import { clampClientTimestamp } from '@shared/utils/client-timestamp';
-import { StockDeduction } from '@modules/stock/stock.service';
+import { AlertCandidate, StockDeduction } from '@modules/stock/stock.service';
+import { RecipeConsumptionService } from '@modules/recipes/recipe-consumption.service';
 import { CashierStockService } from '@modules/stock/cashier-stock.service';
 import { ExpensesService } from '@modules/expenses/expenses.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
@@ -64,6 +65,7 @@ export class SalesService extends TenantScopedBaseService<Sale> {
     private readonly cashierStockService: CashierStockService,
     private readonly expensesService: ExpensesService,
     private readonly departmentsService: DepartmentsService,
+    private readonly recipeConsumptionService: RecipeConsumptionService,
     tenantContext: TenantContextService,
   ) {
     super(saleRepository, tenantContext);
@@ -131,6 +133,7 @@ export class SalesService extends TenantScopedBaseService<Sale> {
       ];
     });
 
+    let recipeAlerts: AlertCandidate[] = [];
     const sale = await this.dataSource.transaction(async (manager) => {
       // Everything that must commit-or-rollback together as one unit goes
       // through manager.getRepository(X) here, not the saveScoped()/*Scoped
@@ -177,6 +180,13 @@ export class SalesService extends TenantScopedBaseService<Sale> {
         }
       }
 
+      // Plats à recette : ingrédients pas encore sortis à la commande (vente comptoir, ajout manqué).
+      recipeAlerts = await this.recipeConsumptionService.settleForSale(manager, {
+        restaurantId,
+        tableId: dto.tableId ?? null,
+        lines: dto.items,
+      });
+
       // La vente se déduit de la dotation de celui qui encaisse, pas du stock
       // central (qui ne bouge qu'à l'attribution / au retour).
       await this.cashierStockService.deductForSale(manager, {
@@ -196,6 +206,7 @@ export class SalesService extends TenantScopedBaseService<Sale> {
       return savedSale;
     });
 
+    await this.recipeConsumptionService.sendAlerts(recipeAlerts); // après commit
     return sale;
   }
 

@@ -10,6 +10,7 @@ import { SalesService } from './sales.service';
 import { StockModule } from '../stock/stock.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { DepartmentsModule } from '../departments/departments.module';
+import { RecipesModule } from '../recipes/recipes.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { DepartmentsModule } from '../departments/departments.module';
     StockModule,
     ExpensesModule,
     DepartmentsModule,
+    RecipesModule,
   ],
   controllers: [SalesController],
   providers: [SalesService],
