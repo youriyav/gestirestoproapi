@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -30,6 +31,7 @@ export class MenuCategoriesController {
   // been retired in favor of GET /r/:slug/menu/categories (PublicMenuController).
   // Admin/owner listing (scoped to the caller's own restaurant) below.
   @Get()
+  @RequirePermission(['menu', 'view'], ['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get all menu categories in the caller's own restaurant" })
@@ -42,6 +44,7 @@ export class MenuCategoriesController {
   }
 
   @Post()
+  @RequirePermission(['menu', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -58,6 +61,7 @@ export class MenuCategoriesController {
   }
 
   @Patch(':id')
+  @RequirePermission(['menu', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update a menu category (Admin only)' })
@@ -76,6 +80,7 @@ export class MenuCategoriesController {
   }
 
   @Delete(':id')
+  @RequirePermission(['menu', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)

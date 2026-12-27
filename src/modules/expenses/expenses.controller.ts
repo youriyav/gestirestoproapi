@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -31,6 +32,7 @@ export class ExpensesController {
   constructor(private readonly expensesService: ExpensesService) {}
 
   @Post()
+  @RequirePermission(['expense', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.CASHIER)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
@@ -49,6 +51,7 @@ export class ExpensesController {
   }
 
   @Get()
+  @RequirePermission(['expense', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({
     summary: "List the caller's own restaurant's expenses, filterable by day and cashier",
@@ -62,6 +65,7 @@ export class ExpensesController {
   }
 
   @Delete(':id')
+  @RequirePermission(['expense', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({ summary: 'Delete (soft) an expense recorded by mistake' })
   @ApiResponse({ status: 200, description: 'The expense has been deleted.' })

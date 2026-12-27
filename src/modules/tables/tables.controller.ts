@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -32,6 +33,7 @@ export class TablesController {
   constructor(private readonly tablesService: TablesService) {}
 
   @Get()
+  @RequirePermission(['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get all tables in the caller's own restaurant" })
@@ -44,6 +46,7 @@ export class TablesController {
   }
 
   @Post()
+  @RequirePermission(['table', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -57,6 +60,7 @@ export class TablesController {
   }
 
   @Post('virtual')
+  @RequirePermission(['table', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -76,6 +80,7 @@ export class TablesController {
   }
 
   @Post(':id/order-items')
+  @RequirePermission(['table', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -99,6 +104,7 @@ export class TablesController {
   }
 
   @Post(':id/clear-order')
+  @RequirePermission(['table', 'update'], ['bill', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -112,6 +118,7 @@ export class TablesController {
   }
 
   @Patch(':id')
+  @RequirePermission(['table', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update a table (Admin only)' })
@@ -129,6 +136,7 @@ export class TablesController {
   }
 
   @Delete(':id')
+  @RequirePermission(['table', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)

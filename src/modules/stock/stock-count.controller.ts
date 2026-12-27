@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UsePipes, ValidationPipe } from '@nestjs/common';
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { StockCountService } from './stock-count.service';
 import { CreateStockCountDto } from './dto/create-stock-count.dto';
@@ -16,14 +26,18 @@ export class StockCountController {
   constructor(private readonly stockCountService: StockCountService) {}
 
   @Get()
+  @RequirePermission(['inventory', 'view'])
   @ApiOperation({ summary: 'Last physical inventories, most recent first' })
   async findAll(): Promise<CustomApiResponse<StockCount[]>> {
     return { success: true, data: await this.stockCountService.findAll() };
   }
 
   @Post()
+  @RequirePermission(['inventory', 'create'])
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Record a physical inventory and correct stock to the counted quantities' })
+  @ApiOperation({
+    summary: 'Record a physical inventory and correct stock to the counted quantities',
+  })
   async create(@Body() dto: CreateStockCountDto): Promise<CustomApiResponse<StockCount>> {
     return { success: true, data: await this.stockCountService.create(dto) };
   }

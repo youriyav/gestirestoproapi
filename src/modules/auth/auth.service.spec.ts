@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { User } from '../users/users.entity';
 import { PasswordResetToken } from './entities/password-reset-token.entity';
 import { MailService } from '../mail/mail.service';
+import { PermissionsService } from '@modules/permissions/permissions.service';
 import { USER_ROLES } from '@shared/enums/user-roles';
 
 describe('AuthService', () => {
@@ -23,6 +24,7 @@ describe('AuthService', () => {
         { provide: JwtService, useValue: jwtService },
         { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue(undefined) } },
         { provide: MailService, useValue: {} },
+        { provide: PermissionsService, useValue: { getGrid: jest.fn() } },
       ],
     }).compile();
 

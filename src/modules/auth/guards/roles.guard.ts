@@ -1,47 +1,66 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Observable } from 'rxjs';
 import { ROLES_KEY } from '../decorators/roles.decorator';
-import { USER_ROLES } from '@shared/enums';
+import { PERMISSIONS_KEY } from '@modules/permissions/decorators/require-permission.decorator';
+import { PermissionsService } from '@modules/permissions/permissions.service';
+import { Permission } from '@shared/permissions/permissions';
+import { USER_ROLES } from '@shared/enums/user-roles';
+
+interface RequestUser {
+  role?: USER_ROLES;
+  isAdmin?: boolean;
+  restaurantId?: string | null;
+}
 
 @Injectable()
 export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
+  constructor(
+    private reflector: Reflector,
+    private permissionsService: PermissionsService,
+  ) {}
 
-  canActivate(context: ExecutionContext): boolean | Promise<boolean> | Observable<boolean> {
-    const requiredRoles = this.reflector.getAllAndOverride<USER_ROLES[]>(ROLES_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const targets = [context.getHandler(), context.getClass()];
+    const requiredRoles = this.reflector.getAllAndOverride<USER_ROLES[]>(ROLES_KEY, targets);
+    const requiredPermissions = this.reflector.getAllAndOverride<Permission[]>(
+      PERMISSIONS_KEY,
+      targets,
+    );
 
-    if (!requiredRoles) {
+    if (!requiredRoles && !requiredPermissions) {
       return true;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const request = context.switchToHttp().getRequest();
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-    const user = request.user;
+    const user = context.switchToHttp().getRequest<{ user?: RequestUser }>().user;
 
     if (!user) {
       throw new ForbiddenException('User not authenticated');
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     if (user.isAdmin) {
       return true;
-      //throw new ForbiddenException('Access denied. Admin privileges required.');
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     if (!user.role) {
       throw new ForbiddenException('User does not have an assigned  role.');
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-    const hasRole = requiredRoles.includes(user.role);
+    // A supervisor's access comes from the restaurant's grid, not from a
+    // fixed role list: a @Roles route without @RequirePermission stays closed.
+    if (user.role === USER_ROLES.SUPERVISOR && requiredPermissions) {
+      const grid = await this.permissionsService.getGrid(user.restaurantId ?? null, user.role);
+      if (requiredPermissions.some(([module, action]) => grid[module]?.includes(action))) {
+        return true;
+      }
+      throw new ForbiddenException("Vous n'avez pas l'autorisation d'effectuer cette action.");
+    }
 
-    if (!hasRole) {
+    // A route carrying only @RequirePermission stays open to the other roles.
+    if (!requiredRoles) {
+      return true;
+    }
+
+    if (!requiredRoles.includes(user.role)) {
       throw new ForbiddenException(`Access denied. Required role(s): ${requiredRoles.join(', ')}`);
     }
 

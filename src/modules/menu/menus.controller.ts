@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -33,6 +34,7 @@ export class MenusController {
   constructor(private readonly menusService: MenusService) {}
 
   @Get()
+  @RequirePermission(['menu', 'view'], ['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiOperation({
     summary: "List the restaurant's menus (the default one is created on first use)",
@@ -43,6 +45,7 @@ export class MenusController {
   }
 
   @Post()
+  @RequirePermission(['menu', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create a menu (empty, or as a copy of copyFromMenuId)' })
@@ -53,6 +56,7 @@ export class MenusController {
   }
 
   @Patch(':id')
+  @RequirePermission(['menu', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({ summary: 'Rename / reorder a menu, or make it the default' })
   @ApiParam({ name: 'id', description: 'Menu ID (UUID)' })
@@ -67,6 +71,7 @@ export class MenusController {
   }
 
   @Delete(':id')
+  @RequirePermission(['menu', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete a menu (its rooms fall back to the default menu)' })
@@ -78,6 +83,7 @@ export class MenusController {
   }
 
   @Get(':id/resolved')
+  @RequirePermission(['menu', 'view'], ['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiOperation({
     summary: 'A whole menu ready to display: categories, each with its dishes at this menu price',
@@ -91,6 +97,7 @@ export class MenusController {
   }
 
   @Put(':id/categories')
+  @RequirePermission(['menu', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({ summary: 'Show existing categories in this menu; returns the resolved menu' })
   @ApiParam({ name: 'id', description: 'Menu ID (UUID)' })
@@ -103,6 +110,7 @@ export class MenusController {
   }
 
   @Delete(':id/categories/:categoryId')
+  @RequirePermission(['menu', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove a category (and its dishes) from this menu only' })
@@ -116,6 +124,7 @@ export class MenusController {
   }
 
   @Get(':id/entries')
+  @RequirePermission(['menu', 'view'], ['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiOperation({ summary: 'List the dishes of a menu, with their price and availability there' })
   @ApiParam({ name: 'id', description: 'Menu ID (UUID)' })
@@ -126,6 +135,7 @@ export class MenusController {
   }
 
   @Put(':id/entries')
+  @RequirePermission(['menu', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({ summary: 'Add dishes to a menu, or update their price/availability (batch)' })
   @ApiParam({ name: 'id', description: 'Menu ID (UUID)' })
@@ -138,6 +148,7 @@ export class MenusController {
   }
 
   @Delete(':id/entries/:menuItemId')
+  @RequirePermission(['menu', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove a dish from a menu' })

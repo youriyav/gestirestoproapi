@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -27,6 +28,7 @@ export class EmplacementsController {
   constructor(private readonly emplacementsService: EmplacementsService) {}
 
   @Get()
+  @RequirePermission(['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get all emplacements in the caller's own restaurant" })
@@ -39,6 +41,7 @@ export class EmplacementsController {
   }
 
   @Post()
+  @RequirePermission(['table', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -55,6 +58,7 @@ export class EmplacementsController {
   }
 
   @Patch(':id')
+  @RequirePermission(['table', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update an emplacement (Admin only)' })
@@ -73,6 +77,7 @@ export class EmplacementsController {
   }
 
   @Delete(':id')
+  @RequirePermission(['table', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)

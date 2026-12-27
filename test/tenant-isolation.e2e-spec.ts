@@ -28,6 +28,7 @@ import { AuthController } from '@modules/auth/auth.controller';
 import { ProspectsController } from '@modules/prospects/prospects.controller';
 import { AppController } from '../src/app/app.controller';
 import { StorageController } from '@modules/storage/storage.controller';
+import { RolePermission } from '@modules/permissions/entities/role-permission.entity';
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -191,6 +192,9 @@ describe('Tenant isolation (e2e)', () => {
       const restaurantIds = restaurants.map((r) => r.id);
 
       if (restaurantIds.length) {
+        await app
+          .get<Repository<RolePermission>>(getRepositoryToken(RolePermission))
+          .delete({ restaurantId: In(restaurantIds) });
         await emplacementRepo.delete({ restaurantId: In(restaurantIds) });
         await entryRepo.delete({ restaurantId: In(restaurantIds) });
         await menuRepo.delete({ restaurantId: In(restaurantIds) });
@@ -386,6 +390,82 @@ describe('Tenant isolation (e2e)', () => {
         .set('Authorization', `Bearer ${ownerAToken}`)
         .send({ first_name: 'Hijacked' })
         .expect(404);
+    });
+  });
+
+  describe('supervisor permissions', () => {
+    let supervisorToken: string;
+
+    const as = (token: string) => ({ Authorization: `Bearer ${token}` });
+    const grant = (permissions: object) =>
+      request(app.getHttpServer())
+        .put('/permissions/supervisor')
+        .set(as(ownerAToken))
+        .send({ permissions })
+        .expect(200);
+
+    beforeAll(async () => {
+      await request(app.getHttpServer())
+        .post('/users')
+        .set(as(ownerAToken))
+        .send({
+          first_name: 'Super',
+          last_name: 'Visor',
+          email: 'supervisor-a@e2e-test.local',
+          phone: '+000000000003',
+          password: PASSWORD,
+          role: USER_ROLES.SUPERVISOR,
+        })
+        .expect(201);
+      const res = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: 'supervisor-a@e2e-test.local', password: PASSWORD })
+        .expect(200);
+      supervisorToken = body<{ access_token: string }>(res).data.access_token;
+    });
+
+    it('gives nothing until the owner grants it, then applies it without a new login', async () => {
+      await request(app.getHttpServer())
+        .get('/menu/categories')
+        .set(as(supervisorToken))
+        .expect(403);
+
+      await grant({ menu: ['view'] });
+
+      const res = await request(app.getHttpServer())
+        .get('/menu/categories')
+        .set(as(supervisorToken))
+        .expect(200);
+      const ids = body<MenuCategory[]>(res).data.map((c) => c.id);
+      expect(ids).toContain(categoryA.id);
+      expect(ids).not.toContain(categoryB.id);
+
+      await request(app.getHttpServer())
+        .post('/menu/categories')
+        .set(as(supervisorToken))
+        .send({ name: 'Refused' })
+        .expect(403);
+    });
+
+    it('cannot edit its own permissions', async () => {
+      await request(app.getHttpServer())
+        .put('/permissions/supervisor')
+        .set(as(supervisorToken))
+        .send({ permissions: { personnel: ['delete'] } })
+        .expect(403);
+    });
+
+    it('sends the grid in the profile', async () => {
+      await grant({ menu: ['create'] });
+
+      const res = await request(app.getHttpServer())
+        .get('/auth/profile')
+        .set(as(supervisorToken))
+        .expect(200);
+
+      expect(body<{ permissions: object }>(res).data.permissions).toEqual({
+        menu: ['view', 'create'],
+      });
     });
   });
 

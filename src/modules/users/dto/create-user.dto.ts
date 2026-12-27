@@ -79,19 +79,10 @@ export class CreateUserDto {
   isActivate?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Whether the user is an admin',
-    example: false,
-    default: false,
+    description: 'Restaurant role. Which roles may be assigned depends on the caller.',
+    example: USER_ROLES.SERVER,
   })
   @IsOptional()
-  @IsBoolean()
-  isAdmin?: boolean;
-
-  @ApiPropertyOptional({
-    description: 'User role (admin role if isAdmin=true, gym role otherwise)',
-    example: USER_ROLES.SUPER_ADMIN,
-  })
-  @IsOptional()
-  @IsString()
+  @IsEnum(USER_ROLES)
   role?: USER_ROLES;
 }

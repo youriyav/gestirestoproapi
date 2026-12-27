@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Put, UsePipes, ValidationPipe } from '@nestjs/common';
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Put,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Recipe, RecipesService } from './recipes.service';
 import { ReplaceRecipeDto } from './dto/replace-recipe.dto';
@@ -15,12 +25,14 @@ export class RecipesController {
   constructor(private readonly recipesService: RecipesService) {}
 
   @Get()
+  @RequirePermission(['inventory', 'view'])
   @ApiOperation({ summary: 'Every dish of the restaurant with its recipe (possibly empty)' })
   async findAll(): Promise<CustomApiResponse<Recipe[]>> {
     return { success: true, data: await this.recipesService.findAll() };
   }
 
   @Put(':menuItemId')
+  @RequirePermission(['inventory', 'update'])
   @ApiOperation({ summary: "Replace a dish's recipe (empty list removes it)" })
   async replace(
     @Param('menuItemId', ParseUUIDPipe) menuItemId: string,

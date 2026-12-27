@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -43,6 +44,7 @@ export class MenuItemsController {
   // retired in favor of GET /r/:slug/menu/items (PublicMenuController).
 
   @Get('all')
+  @RequirePermission(['menu', 'view'], ['table', 'view'], ['inventory', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @ApiBearerAuth()
   @ApiOperation({
@@ -58,6 +60,7 @@ export class MenuItemsController {
   }
 
   @Post()
+  @RequirePermission(['menu', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -74,6 +77,7 @@ export class MenuItemsController {
   }
 
   @Patch(':id')
+  @RequirePermission(['menu', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update a menu item (Admin only)' })
@@ -91,6 +95,7 @@ export class MenuItemsController {
   }
 
   @Delete(':id')
+  @RequirePermission(['menu', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -105,6 +110,7 @@ export class MenuItemsController {
   }
 
   @Post(':id/image')
+  @RequirePermission(['menu', 'create'], ['menu', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))

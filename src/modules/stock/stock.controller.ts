@@ -1,4 +1,17 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, UsePipes, ValidationPipe } from '@nestjs/common';
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { StockService } from './stock.service';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
@@ -19,8 +32,12 @@ export class StockController {
   constructor(private readonly stockService: StockService) {}
 
   @Get()
+  @RequirePermission(['inventory', 'view'], ['allocation', 'view'], ['menu', 'view'])
   @ApiOperation({ summary: "List the caller's own restaurant's stock items" })
-  @ApiResponse({ status: 200, description: 'Return all stock items, each with a belowThreshold flag.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Return all stock items, each with a belowThreshold flag.',
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })
   async findAll(): Promise<CustomApiResponse<(StockItem & { belowThreshold: boolean })[]>> {
@@ -29,6 +46,7 @@ export class StockController {
   }
 
   @Get('low-stock')
+  @RequirePermission(['inventory', 'view'], ['allocation', 'view'])
   @ApiOperation({ summary: 'List stock items currently below their alert threshold' })
   @ApiResponse({ status: 200, description: 'Return the low-stock items.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
@@ -39,8 +57,11 @@ export class StockController {
   }
 
   @Post()
+  @RequirePermission(['inventory', 'create'])
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create a stock item (starts at quantity 0 — record a reception movement next)' })
+  @ApiOperation({
+    summary: 'Create a stock item (starts at quantity 0 — record a reception movement next)',
+  })
   @ApiResponse({ status: 201, description: 'The stock item has been created.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })
@@ -50,7 +71,11 @@ export class StockController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update a stock item (name/unit/alertThreshold/costPerUnit — never quantityOnHand directly)' })
+  @RequirePermission(['inventory', 'update'])
+  @ApiOperation({
+    summary:
+      'Update a stock item (name/unit/alertThreshold/costPerUnit — never quantityOnHand directly)',
+  })
   @ApiParam({ name: 'id', description: 'Stock item ID (UUID)' })
   @ApiResponse({ status: 200, description: 'The stock item has been updated.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
@@ -65,6 +90,7 @@ export class StockController {
   }
 
   @Delete(':id')
+  @RequirePermission(['inventory', 'delete'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Delete a stock item (refused while cashiers still hold some)' })
   @ApiParam({ name: 'id', description: 'Stock item ID (UUID)' })
@@ -75,6 +101,7 @@ export class StockController {
   }
 
   @Get(':id/movements')
+  @RequirePermission(['inventory', 'view'])
   @ApiOperation({ summary: 'Movement history for one stock item, most recent first' })
   @ApiParam({ name: 'id', description: 'Stock item ID (UUID)' })
   @ApiResponse({ status: 200, description: 'Return the movement history.' })
@@ -87,8 +114,11 @@ export class StockController {
   }
 
   @Post(':id/movements')
+  @RequirePermission(['inventory', 'create'])
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Record a reception/perte/ajustement movement, atomically updating quantityOnHand' })
+  @ApiOperation({
+    summary: 'Record a reception/perte/ajustement movement, atomically updating quantityOnHand',
+  })
   @ApiParam({ name: 'id', description: 'Stock item ID (UUID)' })
   @ApiResponse({ status: 201, description: 'The movement has been recorded.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })

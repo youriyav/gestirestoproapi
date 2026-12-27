@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Controller,
   Get,
@@ -20,6 +21,7 @@ import { User } from './users.entity';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { CrossTenant } from '@shared/tenant-context';
+import { User as CurrentUser } from '@modules/auth/decorators/user.decorator';
 
 @ApiTags('users')
 @Controller('users')
@@ -28,6 +30,7 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Post()
+  @RequirePermission(['personnel', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.CREATED)
@@ -40,9 +43,11 @@ export class UsersController {
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Admin access required.' })
   @ApiResponse({ status: 409, description: 'User with email already exists.' })
-  async create(@Body() createUserDto: CreateUserDto): Promise<CustomApiResponse<Partial<User>>> {
-    // Use gymRole for backward compatibility, otherwise use role
-    const user = await this.usersService.create(createUserDto);
+  async create(
+    @Body() createUserDto: CreateUserDto,
+    @CurrentUser() actor: Partial<User>,
+  ): Promise<CustomApiResponse<Partial<User>>> {
+    const user = await this.usersService.create(createUserDto, actor);
     return {
       success: true,
       data: user,
@@ -50,6 +55,12 @@ export class UsersController {
   }
 
   @Get()
+  @RequirePermission(
+    ['personnel', 'view'],
+    ['bill', 'view'],
+    ['expense', 'view'],
+    ['table', 'view'],
+  )
   @Roles(USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get all users in the caller's own restaurant" })
@@ -81,6 +92,7 @@ export class UsersController {
   }
 
   @Get(':id')
+  @RequirePermission(['personnel', 'view'])
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get a user by id' })
   @ApiParam({ name: 'id', description: 'User ID (UUID)' })
@@ -96,6 +108,7 @@ export class UsersController {
   }
 
   @Get(':id/access-code')
+  @RequirePermission(['personnel', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Reveal a SERVER/CASHIER user's 4-digit mobile access code" })
@@ -106,8 +119,9 @@ export class UsersController {
   @ApiResponse({ status: 404, description: 'User not found or has no access code.' })
   async getAccessCode(
     @Param('id') id: string,
+    @CurrentUser() actor: Partial<User>,
   ): Promise<CustomApiResponse<{ accessCode: string | null }>> {
-    const data = await this.usersService.getAccessCode(id);
+    const data = await this.usersService.getAccessCode(id, actor);
     return {
       success: true,
       data,
@@ -115,6 +129,7 @@ export class UsersController {
   }
 
   @Patch(':id')
+  @RequirePermission(['personnel', 'update'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update a user' })
@@ -129,8 +144,9 @@ export class UsersController {
   async update(
     @Param('id') id: string,
     @Body() updateUserDto: UpdateUserDto,
+    @CurrentUser() actor: Partial<User>,
   ): Promise<CustomApiResponse<Partial<User>>> {
-    const user = await this.usersService.update(id, updateUserDto);
+    const user = await this.usersService.update(id, updateUserDto, actor);
     return {
       success: true,
       data: user,
@@ -138,6 +154,7 @@ export class UsersController {
   }
 
   @Delete(':id')
+  @RequirePermission(['personnel', 'delete'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -150,7 +167,7 @@ export class UsersController {
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden. Super Admin or Owner access required.' })
   @ApiResponse({ status: 404, description: 'User not found.' })
-  async remove(@Param('id') id: string): Promise<void> {
-    await this.usersService.remove(id);
+  async remove(@Param('id') id: string, @CurrentUser() actor: Partial<User>): Promise<void> {
+    await this.usersService.remove(id, actor);
   }
 }

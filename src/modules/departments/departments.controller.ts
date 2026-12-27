@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -29,6 +30,7 @@ export class DepartmentsController {
   constructor(private readonly departmentsService: DepartmentsService) {}
 
   @Get()
+  @RequirePermission(['menu', 'view'], ['inventory', 'view'], ['table', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.CASHIER, USER_ROLES.SERVER)
   @ApiOperation({ summary: "List the caller's restaurant's departments (Cuisine, Bar, …)" })
   @ApiResponse({ status: 200, description: 'Departments, in display order.' })

@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -70,6 +71,7 @@ export class CashierStockController {
   }
 
   @Get('cashiers')
+  @RequirePermission(['allocation', 'view'])
   @ApiOperation({ summary: 'Caissiers du restaurant, pour choisir à qui attribuer du stock' })
   async findCashiers(): Promise<
     CustomApiResponse<{ id: string; firstName: string; lastName: string }[]>
@@ -78,6 +80,7 @@ export class CashierStockController {
   }
 
   @Get()
+  @RequirePermission(['allocation', 'view'])
   @ApiOperation({ summary: "Soldes de dotation de tous les caissiers, ou d'un seul" })
   @ApiQuery({ name: 'cashierId', required: false })
   @ApiQuery({ name: 'from', required: false, description: 'Début de la journée (ISO 8601)' })
@@ -92,6 +95,7 @@ export class CashierStockController {
   }
 
   @Get('movements')
+  @RequirePermission(['allocation', 'view'])
   @ApiOperation({
     summary: "Historique de la dotation d'un caissier (attributions, retours, ventes)",
   })
@@ -105,6 +109,7 @@ export class CashierStockController {
   }
 
   @Post()
+  @RequirePermission(['allocation', 'create'])
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Attribuer un produit de stock à un caissier (sort du stock central)' })
   async allocate(@Body() dto: CashierAllocationDto): Promise<CustomApiResponse<CashierBalance>> {
@@ -112,6 +117,7 @@ export class CashierStockController {
   }
 
   @Post('return')
+  @RequirePermission(['allocation', 'update'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Retour d'un produit par le caissier (remis au stock central)" })
   async returnToCentral(
@@ -121,13 +127,17 @@ export class CashierStockController {
   }
 
   @Post('reset')
+  @RequirePermission(['allocation', 'update'])
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Réinitialiser une ligne de dotation (le solde retourne au stock central)" })
+  @ApiOperation({
+    summary: 'Réinitialiser une ligne de dotation (le solde retourne au stock central)',
+  })
   async reset(@Body() dto: CashierResetDto): Promise<CustomApiResponse<CashierBalance>> {
     return { success: true, data: await this.cashierStockService.resetBalance(dto) };
   }
 
   @Post('reset-all')
+  @RequirePermission(['allocation', 'delete'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Réinitialiser toutes les dotations d'un caissier" })
   async resetAll(@Body() dto: CashierResetAllDto): Promise<CustomApiResponse<CashierBalance[]>> {
@@ -135,9 +145,12 @@ export class CashierStockController {
   }
 
   @Post('set')
+  @RequirePermission(['allocation', 'update'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Fixer la quantité restante d'une ligne de dotation" })
-  async setQuantity(@Body() dto: CashierSetQuantityDto): Promise<CustomApiResponse<CashierBalance>> {
+  async setQuantity(
+    @Body() dto: CashierSetQuantityDto,
+  ): Promise<CustomApiResponse<CashierBalance>> {
     return { success: true, data: await this.cashierStockService.setBalance(dto) };
   }
 }

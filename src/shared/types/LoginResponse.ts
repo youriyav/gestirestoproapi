@@ -1,9 +1,10 @@
 import { User } from '../../modules/users/users.entity';
+import { PermissionGrid } from '../permissions/permissions';
 
 export interface LoginResponse {
   access_token: string;
   refresh_token: string;
-  user: Partial<User>;
+  user: Partial<User> & { permissions?: PermissionGrid };
   restaurant: {
     id: string;
     name: string;

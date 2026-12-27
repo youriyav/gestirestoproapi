@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, UsePipes, ValidationPipe } from '@nestjs/common';
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Query,
+  UsePipes,
+  ValidationPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AdditionsService } from './additions.service';
 import { CreateAdditionDto } from './dto/create-addition.dto';
@@ -18,11 +29,15 @@ export class AdditionsController {
   constructor(private readonly additionsService: AdditionsService) {}
 
   @Post()
+  @RequirePermission(['bill', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Record an addition, printed at the cashier — idempotent by clientId' })
   @ApiResponse({ status: 201, description: 'The addition has been recorded (or already existed).' })
-  @ApiResponse({ status: 400, description: 'Invalid payload, or table not found in this restaurant.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid payload, or table not found in this restaurant.',
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })
   async create(
@@ -34,8 +49,11 @@ export class AdditionsController {
   }
 
   @Get()
+  @RequirePermission(['bill', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
-  @ApiOperation({ summary: "List the caller's own restaurant's additions, filterable by day and cashier" })
+  @ApiOperation({
+    summary: "List the caller's own restaurant's additions, filterable by day and cashier",
+  })
   @ApiResponse({ status: 200, description: 'Return paginated additions.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })

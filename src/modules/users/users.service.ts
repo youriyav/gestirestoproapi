@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ForbiddenException,
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import * as crypto from 'crypto';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
+import { SUPERVISOR_MANAGEABLE_ROLES } from '@shared/permissions/permissions';
 
 const MOBILE_PIN_ROLES: USER_ROLES[] = [USER_ROLES.SERVER, USER_ROLES.CASHIER];
 
@@ -22,7 +24,48 @@ const MOBILE_PIN_ROLES: USER_ROLES[] = [USER_ROLES.SERVER, USER_ROLES.CASHIER];
 // now, but (unlike SERVER/CASHIER) still requires email+password too, since
 // OWNER also uses the web app — so this must stay a separate constant from
 // MOBILE_PIN_ROLES, which drives the email/password optionality below.
-const ACCESS_CODE_ROLES: USER_ROLES[] = [USER_ROLES.OWNER, USER_ROLES.SERVER, USER_ROLES.CASHIER];
+const ACCESS_CODE_ROLES: USER_ROLES[] = [
+  USER_ROLES.OWNER,
+  USER_ROLES.SERVER,
+  USER_ROLES.CASHIER,
+  USER_ROLES.SUPERVISOR,
+];
+
+/** Roles that can be given through /users. Owners and platform admins are
+ * created elsewhere (restaurant creation, seeder). */
+const ASSIGNABLE_ROLES: USER_ROLES[] = [
+  USER_ROLES.SERVER,
+  USER_ROLES.CASHIER,
+  USER_ROLES.STOCK_MANAGER,
+  USER_ROLES.SUPERVISOR,
+  USER_ROLES.STAFF,
+  USER_ROLES.MEMBER,
+];
+
+/** Who is performing the operation (the authenticated request user). */
+export interface Actor {
+  role?: USER_ROLES;
+  isAdmin?: boolean;
+}
+
+function assertRoleAssignable(actor: Actor, role: USER_ROLES | undefined): void {
+  if (role && !ASSIGNABLE_ROLES.includes(role)) {
+    throw new ForbiddenException('Ce rôle ne peut pas être attribué.');
+  }
+  if (actor.isAdmin || actor.role === USER_ROLES.OWNER) return;
+  if (!role || !SUPERVISOR_MANAGEABLE_ROLES.includes(role)) {
+    throw new ForbiddenException("Vous n'avez pas le droit d'attribuer ce rôle.");
+  }
+}
+
+/** Owners and super admins manage every account of the restaurant; anyone
+ * else is limited to mobile and stock staff. */
+function assertCanManage(actor: Actor, target: User): void {
+  if (actor.isAdmin || actor.role === USER_ROLES.OWNER) return;
+  if (!target.role || !SUPERVISOR_MANAGEABLE_ROLES.includes(target.role) || target.isAdmin) {
+    throw new ForbiddenException("Vous n'avez pas le droit de gérer ce compte.");
+  }
+}
 
 function stripPassword(user: User): Partial<User> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -67,7 +110,9 @@ export class UsersService extends TenantScopedBaseService<User> {
     return users.map(stripSensitive);
   }
 
-  async create(createUserDto: CreateUserDto): Promise<Partial<User>> {
+  async create(createUserDto: CreateUserDto, actor: Actor): Promise<Partial<User>> {
+    assertRoleAssignable(actor, createUserDto.role);
+
     // Phone is globally unique (UQ_users_phone, needed by phone+code mobile
     // login) — same up-front check as update(), for a clear 409 instead of
     // a DB error.
@@ -133,8 +178,9 @@ export class UsersService extends TenantScopedBaseService<User> {
     return stripSensitive(user);
   }
 
-  async getAccessCode(id: string): Promise<{ accessCode: string | null }> {
+  async getAccessCode(id: string, actor: Actor): Promise<{ accessCode: string | null }> {
     const user = await this.findOneScopedOrFail(id);
+    assertCanManage(actor, user);
     if (!user.accessCode) {
       throw new NotFoundException('No access code for this user.');
     }
@@ -153,8 +199,20 @@ export class UsersService extends TenantScopedBaseService<User> {
     });
   }
 
-  async update(id: string, updateUserDto: UpdateUserDto): Promise<Partial<User>> {
+  async update(id: string, updateUserDto: UpdateUserDto, actor: Actor): Promise<Partial<User>> {
     const user = await this.findOneScopedOrFail(id);
+    assertCanManage(actor, user);
+
+    if (updateUserDto.role && updateUserDto.role !== user.role) {
+      assertRoleAssignable(actor, updateUserDto.role);
+      // A supervisor needs a real email and password, which the mobile-only
+      // accounts do not have: no conversion either way.
+      if ([user.role, updateUserDto.role].includes(USER_ROLES.SUPERVISOR)) {
+        throw new BadRequestException(
+          'Un compte ne peut pas devenir superviseur, ni cesser de l’être.',
+        );
+      }
+    }
 
     // If email is being updated, check if it's already taken by another user
     // (globally, per the same confirmed uniqueness decision as create()).
@@ -195,7 +253,8 @@ export class UsersService extends TenantScopedBaseService<User> {
     return stripSensitive(updated);
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, actor: Actor): Promise<void> {
+    assertCanManage(actor, await this.findOneScopedOrFail(id));
     await this.softDeleteScoped(id);
   }
 }

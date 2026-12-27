@@ -12,6 +12,8 @@ import { User } from 'src/modules/users/users.entity';
 import { AuthModule } from 'src/modules/auth/auth.module';
 import { JwtAuthGuard } from 'src/modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/modules/auth/guards/roles.guard';
+import { PermissionsModule } from '@modules/permissions/permissions.module';
+import { RolePermission } from '@modules/permissions/entities/role-permission.entity';
 import { AuditLogsModule } from 'src/modules/audit-logs/audit-logs.module';
 import { AuditLog } from 'src/modules/audit-logs/entities/audit-log.entity';
 import { MailModule } from 'src/modules/mail/mail.module';
@@ -128,6 +130,7 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
             RecipePortion,
             StockCount,
             StockCountLine,
+            RolePermission,
           ],
           migrations: [__dirname + 'database/migration/**/*{.js,.ts}'],
           migrationsRun: false,
@@ -169,6 +172,7 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
     ExpensesModule,
     DepartmentsModule,
     RecipesModule,
+    PermissionsModule,
   ],
   controllers: [AppController],
   providers: [

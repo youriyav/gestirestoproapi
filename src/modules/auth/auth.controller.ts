@@ -10,6 +10,7 @@ import {
   UseGuards,
   UnauthorizedException,
   ParseUUIDPipe,
+  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -108,7 +109,9 @@ export class AuthController {
   })
   @ApiResponse({ status: 401, description: 'Invalid phone number or code.' })
   @ApiResponse({ status: 429, description: 'Too many attempts, try again later.' })
-  async loginPhone(@Body() loginPhoneDto: LoginPhoneDto): Promise<CustomApiResponse<LoginResponse>> {
+  async loginPhone(
+    @Body() loginPhoneDto: LoginPhoneDto,
+  ): Promise<CustomApiResponse<LoginResponse>> {
     const data = await this.authService.loginWithPhone(loginPhoneDto.phone, loginPhoneDto.code);
     return {
       success: true,
@@ -213,8 +216,13 @@ export class AuthController {
   @ApiResponse({ status: 404, description: 'User not found.' })
   async requestPasswordReset(
     @Param('id', ParseUUIDPipe) userId: string,
+    @Req()
+    request: { user: { restaurantId: string | null; impersonatedRestaurantId?: string | null } },
   ): Promise<CustomApiResponse<{ message: string }>> {
-    await this.authService.requestPasswordReset(userId);
+    await this.authService.requestPasswordReset(
+      userId,
+      request.user.impersonatedRestaurantId ?? request.user.restaurantId,
+    );
 
     return {
       success: true,

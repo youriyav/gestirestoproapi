@@ -17,7 +17,9 @@ import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { LoginResponse } from '../../shared/types/LoginResponse';
 import { USER_ROLES } from '@shared/enums/user-roles';
+import { PermissionGrid } from '@shared/permissions/permissions';
 import { MailService } from '../mail/mail.service';
+import { PermissionsService } from '@modules/permissions/permissions.service';
 
 /** Token expiration time in minutes */
 const TOKEN_EXPIRATION_MINUTES = 15;
@@ -34,6 +36,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly mailService: MailService,
+    private readonly permissionsService: PermissionsService,
   ) {}
 
   async login(loginDto: LoginDto): Promise<LoginResponse> {
@@ -84,8 +87,9 @@ export class AuthService {
    * trusts this claim directly — it's populated from the DB read in
    * JwtStrategy.validate() so a stale token can't assert a stale tenant.
    */
-  private issueLoginResponse(user: User): LoginResponse {
+  private async issueLoginResponse(user: User): Promise<LoginResponse> {
     const role = this.getUserRole(user);
+    const permissions = await this.getPermissions(user);
 
     const payload = {
       sub: user.id,
@@ -114,6 +118,7 @@ export class AuthService {
         last_name: user.last_name,
         isAdmin: user.isAdmin,
         role,
+        ...(permissions && { permissions }),
       },
       restaurant: user.restaurant
         ? {
@@ -193,7 +198,7 @@ export class AuthService {
     }
   }
 
-  async getProfile(userId: string): Promise<Partial<User>> {
+  async getProfile(userId: string): Promise<Partial<User> & { permissions?: PermissionGrid }> {
     const user = await this.userRepository.findOne({
       where: { id: userId },
       select: [
@@ -206,6 +211,7 @@ export class AuthService {
         'isAdmin',
         'role',
         'isActivate',
+        'restaurantId',
       ],
     });
 
@@ -223,7 +229,16 @@ export class AuthService {
       isAdmin: user.isAdmin,
       role: this.getUserRole(user),
       isActivate: user.isActivate,
+      ...(await this.getPermissions(user).then((permissions) => permissions && { permissions })),
     };
+  }
+
+  /** Grid sent to the clients so they can hide what the API would refuse.
+   * Only supervisors have one. */
+  private async getPermissions(user: User): Promise<PermissionGrid | undefined> {
+    const role = this.getUserRole(user);
+    if (role !== USER_ROLES.SUPERVISOR) return undefined;
+    return this.permissionsService.getGrid(user.restaurantId, role);
   }
 
   getUserRole(user: User): USER_ROLES {
@@ -240,9 +255,10 @@ export class AuthService {
    * Generate a password reset token for a user (Admin-triggered)
    * @param userId - The ID of the user to reset password for
    */
-  async requestPasswordReset(userId: string): Promise<void> {
+  async requestPasswordReset(userId: string, restaurantId: string | null): Promise<void> {
+    // Null only for a super admin outside impersonation, who may reset anyone.
     const user = await this.userRepository.findOne({
-      where: { id: userId },
+      where: restaurantId ? { id: userId, restaurantId } : { id: userId },
     });
 
     if (!user) {

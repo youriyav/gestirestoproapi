@@ -1,3 +1,4 @@
+import { RequirePermission } from '@modules/permissions/decorators/require-permission.decorator';
 import {
   Body,
   Controller,
@@ -29,6 +30,7 @@ export class SalesController {
   constructor(private readonly salesService: SalesService) {}
 
   @Post()
+  @RequirePermission(['bill', 'create'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.CASHIER)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Record a sale, printed at the cashier — idempotent by clientId' })
@@ -48,6 +50,7 @@ export class SalesController {
   }
 
   @Get('stats')
+  @RequirePermission(['bill', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({
     summary: "Owner dashboard figures over a period, from the caller's restaurant's sales",
@@ -65,6 +68,7 @@ export class SalesController {
   }
 
   @Get()
+  @RequirePermission(['bill', 'view'])
   @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
   @ApiOperation({
     summary: "List the caller's own restaurant's sales, filterable by day and cashier",
