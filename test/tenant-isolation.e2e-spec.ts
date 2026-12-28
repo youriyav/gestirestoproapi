@@ -27,7 +27,10 @@ import { UsersController } from '@modules/users/users.controller';
 import { AuthController } from '@modules/auth/auth.controller';
 import { ProspectsController } from '@modules/prospects/prospects.controller';
 import { AppController } from '../src/app/app.controller';
+import { Table } from '@modules/tables/entities/table.entity';
+import { TableOrderItem } from '@modules/tables/entities/table-order-item.entity';
 import { StorageController } from '@modules/storage/storage.controller';
+import { TicketSettingsController } from '@modules/restaurants/ticket-settings.controller';
 import { RolePermission } from '@modules/permissions/entities/role-permission.entity';
 
 interface ApiEnvelope<T> {
@@ -195,6 +198,11 @@ describe('Tenant isolation (e2e)', () => {
         await app
           .get<Repository<RolePermission>>(getRepositoryToken(RolePermission))
           .delete({ restaurantId: In(restaurantIds) });
+        for (const entity of [TableOrderItem, Table]) {
+          await app
+            .get<Repository<Table>>(getRepositoryToken(entity))
+            .delete({ restaurantId: In(restaurantIds) });
+        }
         await emplacementRepo.delete({ restaurantId: In(restaurantIds) });
         await entryRepo.delete({ restaurantId: In(restaurantIds) });
         await menuRepo.delete({ restaurantId: In(restaurantIds) });
@@ -469,6 +477,75 @@ describe('Tenant isolation (e2e)', () => {
     });
   });
 
+  describe('table transfer', () => {
+    const asOwnerA = () => ({ Authorization: `Bearer ${ownerAToken}` });
+    const createTable = async (nom: string): Promise<string> => {
+      const res = await request(app.getHttpServer())
+        .post('/tables')
+        .set(asOwnerA())
+        .send({ nom, capacite: 4 })
+        .expect(201);
+      return body<{ id: string }>(res).data.id;
+    };
+    const order = (tableId: string, clientId: string) =>
+      request(app.getHttpServer())
+        .post(`/tables/${tableId}/order-items`)
+        .set(asOwnerA())
+        .send({ clientId, name: 'Hors menu', unitPrice: 500, quantity: 1 })
+        .expect(201);
+    const transfer = (from: string, to: string, merge?: boolean) =>
+      request(app.getHttpServer())
+        .post(`/tables/${from}/transfer`)
+        .set(asOwnerA())
+        .send({ targetTableId: to, merge });
+
+    it('moves then merges an order, never into another restaurant', async () => {
+      const [first, second] = [await createTable('E2E-1'), await createTable('E2E-2')];
+      const foreign = await app
+        .get<Repository<Table>>(getRepositoryToken(Table))
+        .save({ nom: 'B-1', capacite: 2, restaurantId: restaurantB.id });
+
+      await order(first, 'e2e-transfer-1');
+      await transfer(first, foreign.id).expect(404);
+      await transfer(first, second).expect(204);
+      await order(first, 'e2e-transfer-2');
+      await transfer(first, second).expect(409);
+      await transfer(first, second, true).expect(204);
+
+      const res = await request(app.getHttpServer()).get('/tables').set(asOwnerA()).expect(200);
+      const tables = body<{ id: string; etat: string; orderItems: { quantity: number }[] }[]>(
+        res,
+      ).data;
+      expect(tables.find((t) => t.id === first)).toMatchObject({ etat: 'libre', orderItems: [] });
+      expect(tables.find((t) => t.id === second)?.orderItems).toMatchObject([{ quantity: 2 }]);
+    });
+  });
+
+  describe('ticket settings', () => {
+    const asOwnerA = () => ({ Authorization: `Bearer ${ownerAToken}` });
+
+    it("saves the owner's header on their own restaurant only", async () => {
+      await request(app.getHttpServer())
+        .patch('/ticket-settings')
+        .set(asOwnerA())
+        .send({ header: 'NIF A', showPhone: false })
+        .expect(200);
+
+      const res = await request(app.getHttpServer())
+        .get('/ticket-settings')
+        .set(asOwnerA())
+        .expect(200);
+      expect(body<object>(res).data).toMatchObject({
+        header: 'NIF A',
+        showPhone: false,
+        footer: 'Merci de votre visite',
+        restaurantName: restaurantA.name,
+      });
+      const other = await restaurantRepo.findOneByOrFail({ id: restaurantB.id });
+      expect(other.ticketSettings).toBeNull();
+    });
+  });
+
   describe('public slug-resolved menu (/r/:slug/menu/...)', () => {
     it("returns only A's categories for A's slug", async () => {
       const res = await request(app.getHttpServer())
@@ -559,6 +636,7 @@ describe('Tenant isolation (e2e)', () => {
       [ProspectsController, ['create', 'findAll', 'updateStatus']],
       [AppController, ['getHello', 'check']],
       [StorageController, ['getPresignedUrl', 'getPresignedUploadUrl']],
+      [TicketSettingsController, ['get', 'update']],
     ];
 
     function getMethod(Controller: ControllerClass, methodName: string): object {

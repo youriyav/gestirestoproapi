@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UsePipes,
@@ -18,6 +19,7 @@ import { CreateTableDto } from './dto/create-table.dto';
 import { UpdateTableDto } from './dto/update-table.dto';
 import { AddTableOrderItemDto } from './dto/add-table-order-item.dto';
 import { CreateVirtualTableDto } from './dto/create-virtual-table.dto';
+import { TransferTableDto } from './dto/transfer-table.dto';
 import { Table } from './entities/table.entity';
 import { TableOrderItem } from './entities/table-order-item.entity';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
@@ -115,6 +117,24 @@ export class TablesController {
   @ApiResponse({ status: 404, description: 'Table not found.' })
   async clearOrder(@Param('id') id: string): Promise<void> {
     await this.tablesService.clearOrder(id);
+  }
+
+  @Post(':id/transfer')
+  @RequirePermission(['table', 'update'])
+  @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.CASHIER)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: "Move a table's order to another table" })
+  @ApiParam({ name: 'id', description: 'Source table ID (UUID)' })
+  @ApiResponse({ status: 204, description: 'The order now belongs to the target table.' })
+  @ApiResponse({ status: 400, description: 'Same table, or nothing to move.' })
+  @ApiResponse({ status: 404, description: 'Table not found.' })
+  @ApiResponse({ status: 409, description: 'Target occupied and `merge` not set.' })
+  async transfer(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() transferTableDto: TransferTableDto,
+  ): Promise<void> {
+    await this.tablesService.transferOrder(id, transferTableDto);
   }
 
   @Patch(':id')

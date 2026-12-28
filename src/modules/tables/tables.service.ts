@@ -1,6 +1,13 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { Table } from './entities/table.entity';
 import { TableOrderItem } from './entities/table-order-item.entity';
 import { User } from '../users/users.entity';
@@ -9,6 +16,9 @@ import { CreateTableDto } from './dto/create-table.dto';
 import { UpdateTableDto } from './dto/update-table.dto';
 import { AddTableOrderItemDto } from './dto/add-table-order-item.dto';
 import { CreateVirtualTableDto } from './dto/create-virtual-table.dto';
+import { TransferTableDto } from './dto/transfer-table.dto';
+import { CashierStockMovement } from '../stock/entities/cashier-stock-movement.entity';
+import { StockMovement } from '../stock/entities/stock-movement.entity';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { TABLE_ETAT } from '@shared/enums/table-etat';
@@ -199,6 +209,8 @@ export class TablesService extends TenantScopedBaseService<Table> {
    *   last payment/clear): reuse that line's price, so one order line keeps a
    *   single price until checkout even if the menu price changes meanwhile.
    *   This also covers removals (negative deltas), never rejected.
+   *   After two tables are merged, a dish may be on the order at two prices:
+   *   the line with the price sent wins, else the oldest one.
    * - New dish: price from the table's menu (its room's, or the default).
    *   Rejected only if the dish isn't in that menu at all; a dish marked
    *   unavailable is still accepted, so an order taken offline and replayed
@@ -214,7 +226,16 @@ export class TablesService extends TenantScopedBaseService<Table> {
       order: { createdAt: 'ASC' },
     });
     if (openLine) {
-      return openLine.unitPrice;
+      if (openLine.unitPrice === dto.unitPrice) return openLine.unitPrice;
+      const samePrice = await this.orderItemRepository.findOne({
+        where: {
+          restaurantId: table.restaurantId,
+          tableId: table.id,
+          menuItemId: dto.menuItemId,
+          unitPrice: dto.unitPrice,
+        },
+      });
+      return samePrice ? dto.unitPrice : openLine.unitPrice;
     }
     if (dto.quantity <= 0) {
       // Removing a dish that isn't on the order: a no-op line either way.
@@ -229,12 +250,11 @@ export class TablesService extends TenantScopedBaseService<Table> {
     return entry.price;
   }
 
-  /** Groups all of the tenant's order-add events by table, then by menu item (or name+unitPrice for custom items), summing quantity. */
+  /** Groups all of the tenant's order-add events by table, then by menu item (or name for custom items) and unitPrice, summing quantity. */
   private async aggregateOrderItemsByTable(): Promise<Map<string, AggregatedOrderLine[]>> {
     const items = await this.orderItemRepository.find({
       where: { restaurantId: this.tenantContext.getRestaurantIdOrThrow() },
-      // Oldest first: a line's displayed price is its first event's, matching
-      // resolveUnitPrice's "reuse the open line's price".
+      // Oldest first: lines keep the order in which they were taken.
       order: { createdAt: 'ASC' },
     });
 
@@ -243,7 +263,9 @@ export class TablesService extends TenantScopedBaseService<Table> {
       const lines = byTable.get(item.tableId) ?? new Map<string, AggregatedOrderLine>();
       byTable.set(item.tableId, lines);
 
-      const key = item.menuItemId ?? `custom:${item.name}:${item.unitPrice}`;
+      // The price is part of the key: merged tables may carry the same dish at
+      // two prices (rooms with different menus), each billed as ordered.
+      const key = `${item.menuItemId ?? `custom:${item.name}`}:${item.unitPrice}`;
       const existingLine = lines.get(key);
       if (existingLine) {
         existingLine.quantity += item.quantity;
@@ -298,6 +320,84 @@ export class TablesService extends TenantScopedBaseService<Table> {
       return;
     }
     await this.tableRepository.update({ id: tableId, restaurantId }, { etat: TABLE_ETAT.LIBRE });
+  }
+
+  /**
+   * Moves a table's whole order to another one (the customer changed seats).
+   * Lines keep the price they were ordered at. Onto a table that already has
+   * an order, only with `merge` (409 TABLE_OCCUPIED otherwise, nothing moved).
+   * The open stock movements follow, so that paying or clearing the target
+   * table settles them.
+   */
+  async transferOrder(sourceId: string, dto: TransferTableDto): Promise<void> {
+    const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
+    const targetId = dto.targetTableId;
+    if (sourceId === targetId) {
+      throw new BadRequestException('Choisissez une autre table.');
+    }
+
+    await this.tableRepository.manager.transaction(async (manager) => {
+      const tables = manager.getRepository(Table);
+      const locked = new Map<string, Table>();
+      // Always locked in the same order: two opposite transfers can't deadlock.
+      for (const id of [sourceId, targetId].sort()) {
+        const table = await tables.findOne({
+          where: { id, restaurantId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!table) throw new NotFoundException('Table introuvable.');
+        locked.set(id, table);
+      }
+      const source = locked.get(sourceId)!;
+      const target = locked.get(targetId)!;
+
+      const orderItems = manager.getRepository(TableOrderItem);
+      const items = await orderItems.find({
+        where: { restaurantId, tableId: In([sourceId, targetId]) },
+      });
+      if (!this.hasOpenLines(items, sourceId)) {
+        throw new BadRequestException('Cette table n’a aucun article à déplacer.');
+      }
+      const targetOccupied = this.hasOpenLines(items, targetId);
+      if (targetOccupied && !dto.merge) {
+        throw new ConflictException({
+          code: 'TABLE_OCCUPIED',
+          message: `La table « ${target.nom} » est déjà occupée.`,
+        });
+      }
+      if (!targetOccupied) {
+        // Leftovers of fully removed lines: their old price must not come back.
+        await orderItems.delete({ restaurantId, tableId: targetId });
+      }
+
+      await orderItems.update({ restaurantId, tableId: sourceId }, { tableId: targetId });
+      const openOnSource = { restaurantId, tableId: sourceId, settledAt: IsNull() };
+      await manager
+        .getRepository(CashierStockMovement)
+        .update(openOnSource, { tableId: targetId });
+      await manager.getRepository(StockMovement).update(openOnSource, { tableId: targetId });
+
+      await tables.update(
+        { id: targetId, restaurantId },
+        { etat: targetOccupied ? TABLE_ETAT.OCCUPEE : source.etat },
+      );
+      if (source.isVirtual) {
+        await tables.softDelete({ id: sourceId, restaurantId });
+      } else {
+        await tables.update({ id: sourceId, restaurantId }, { etat: TABLE_ETAT.LIBRE });
+      }
+    });
+  }
+
+  /** At least one line left once additions and removals are summed. */
+  private hasOpenLines(items: TableOrderItem[], tableId: string): boolean {
+    const quantities = new Map<string, number>();
+    for (const item of items) {
+      if (item.tableId !== tableId) continue;
+      const key = `${item.menuItemId ?? `custom:${item.name}`}:${item.unitPrice}`;
+      quantities.set(key, (quantities.get(key) ?? 0) + item.quantity);
+    }
+    return [...quantities.values()].some((quantity) => quantity > 0);
   }
 
   /**

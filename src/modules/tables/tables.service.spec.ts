@@ -520,6 +520,137 @@ describe('TablesService', () => {
     });
   });
 
+  describe('transferOrder', () => {
+    const source = { id: 't1', nom: '3', etat: 'occupee', isVirtual: false };
+    const target = { id: 't2', nom: '5', etat: 'libre', isVirtual: false };
+    const line = (tableId: string, quantity = 1) => ({
+      tableId,
+      menuItemId: 'item-1',
+      name: 'Coca',
+      unitPrice: 500,
+      quantity,
+    });
+    let tables: MockRepository;
+    let items: MockRepository;
+    let movements: MockRepository;
+
+    const setup = (rows: object[], from: object = source) => {
+      tables = createMockRepository();
+      items = createMockRepository();
+      movements = createMockRepository();
+      items.find!.mockResolvedValue(rows);
+      tables.findOne!.mockImplementation(({ where }: { where: { id: string } }) =>
+        Promise.resolve([from, target].find((t) => (t as { id: string }).id === where.id)),
+      );
+      const manager = {
+        getRepository: (entity: unknown) =>
+          entity === Table ? tables : entity === TableOrderItem ? items : movements,
+      };
+      Object.assign(tableRepository, {
+        manager: { transaction: (work: (m: unknown) => unknown) => work(manager) },
+      });
+    };
+    const transfer = (merge?: boolean) =>
+      service.transferOrder('t1', { targetTableId: 't2', merge });
+
+    it('moves the order and the open stock movements to a free table', async () => {
+      setup([line('t1')]);
+
+      await transfer();
+
+      expect(items.update).toHaveBeenCalledWith(
+        { restaurantId: RESTAURANT_A, tableId: 't1' },
+        { tableId: 't2' },
+      );
+      // Dotation du caissier et stock des recettes.
+      expect(movements.update).toHaveBeenCalledTimes(2);
+      expect(tables.update).toHaveBeenCalledWith(
+        { id: 't2', restaurantId: RESTAURANT_A },
+        { etat: 'occupee' },
+      );
+      expect(tables.update).toHaveBeenCalledWith(
+        { id: 't1', restaurantId: RESTAURANT_A },
+        { etat: 'libre' },
+      );
+    });
+
+    it('moves nothing onto an occupied table without confirmation', async () => {
+      setup([line('t1'), line('t2')]);
+
+      await expect(transfer()).rejects.toMatchObject({ response: { code: 'TABLE_OCCUPIED' } });
+      expect(items.update).not.toHaveBeenCalled();
+    });
+
+    it('merges once confirmed, keeping the lines of the target', async () => {
+      setup([line('t1'), line('t2')]);
+
+      await transfer(true);
+
+      expect(items.delete).not.toHaveBeenCalled();
+      expect(items.update).toHaveBeenCalled();
+    });
+
+    it('closes a virtual source table', async () => {
+      setup([line('t1')], { ...source, isVirtual: true });
+
+      await transfer();
+
+      expect(tables.softDelete).toHaveBeenCalledWith({ id: 't1', restaurantId: RESTAURANT_A });
+    });
+
+    it('refuses a table whose lines were all removed', async () => {
+      setup([line('t1'), line('t1', -1)]);
+
+      await expect(transfer()).rejects.toThrow(BadRequestException);
+    });
+
+    it('refuses a table of another restaurant', async () => {
+      setup([line('t1')]);
+      tables.findOne!.mockResolvedValue(null);
+
+      await expect(transfer()).rejects.toThrow('Table introuvable');
+    });
+  });
+
+  describe('merged tables — same dish at two prices', () => {
+    const row = (unitPrice: number) => ({
+      tableId: 't1',
+      menuItemId: 'item-1',
+      name: 'Coca',
+      unitPrice,
+      quantity: 1,
+    });
+
+    it('lists one line per price', async () => {
+      tableRepository.find!.mockResolvedValue([{ id: 't1', assignedStaff: null }]);
+      orderItemRepository.find!.mockResolvedValue([row(500), row(700), row(500)]);
+
+      const [table] = await service.findAll();
+
+      expect(table.orderItems.map((l) => [l.unitPrice, l.quantity])).toEqual([
+        [500, 2],
+        [700, 1],
+      ]);
+    });
+
+    it('adjusts the line at the price sent', async () => {
+      tableRepository.findOne!.mockResolvedValue({ id: 't1', restaurantId: RESTAURANT_A });
+      orderItemRepository.save!.mockImplementation((entity: unknown) => Promise.resolve(entity));
+      orderItemRepository
+        .findOne!.mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(row(500))
+        .mockResolvedValueOnce(row(700));
+
+      const result = await service.addOrderItem(
+        't1',
+        { clientId: 'c9', menuItemId: 'item-1', name: 'Coca', unitPrice: 700, quantity: -1 } as never,
+        USER_ROLES.CASHIER,
+      );
+
+      expect(result.unitPrice).toBe(700);
+    });
+  });
+
   describe('addOrderItem — dotation du caissier', () => {
     const table = { id: 't1', restaurantId: RESTAURANT_A, etat: 'occupee' };
     const dto = { clientId: 'c1', menuItemId: 'item-1', name: 'Coca', unitPrice: 500, quantity: 3 };

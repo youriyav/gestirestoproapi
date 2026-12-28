@@ -8,6 +8,8 @@ import { RestaurantsService } from './restaurants.service';
 import { PublicMenuController } from './public-menu.controller';
 import { PublicRestaurantController } from './public-restaurant.controller';
 import { SlugTenantResolverGuard } from './guards/slug-tenant-resolver.guard';
+import { TicketSettingsController } from './ticket-settings.controller';
+import { TicketSettingsService } from './ticket-settings.service';
 import { MenuModule } from '@modules/menu/menu.module';
 import { AuthModule } from '@modules/auth/auth.module';
 import { StorageModule } from '@modules/storage/storage.module';
@@ -28,8 +30,8 @@ import { StorageModule } from '@modules/storage/storage.module';
     ThrottlerModule,
     DepartmentsModule,
   ],
-  controllers: [RestaurantsController, PublicMenuController, PublicRestaurantController],
-  providers: [RestaurantsService, SlugTenantResolverGuard],
+  controllers: [RestaurantsController, PublicMenuController, PublicRestaurantController, TicketSettingsController],
+  providers: [RestaurantsService, TicketSettingsService, SlugTenantResolverGuard],
   exports: [RestaurantsService],
 })
 export class RestaurantsModule {}

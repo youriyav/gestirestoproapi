@@ -1,5 +1,6 @@
 import { Column, Entity } from 'typeorm';
 import { BaseEntity } from '../../../shared/entities/base.entity';
+import { TicketSettings } from '../ticket-settings';
 
 export enum RESTAURANT_PLAN {
   ESSENTIEL = 'essentiel',
@@ -58,4 +59,8 @@ export class Restaurant extends BaseEntity {
 
   @Column({ name: 'logo_object_key', nullable: true })
   logoObjectKey?: string;
+
+  // Entête / bas de page des tickets imprimés ; null = DEFAULT_TICKET_SETTINGS.
+  @Column({ name: 'ticket_settings', type: 'jsonb', nullable: true })
+  ticketSettings?: Partial<TicketSettings> | null;
 }
