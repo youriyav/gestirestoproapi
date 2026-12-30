@@ -20,10 +20,8 @@ import { RecipeConsumptionService } from '@modules/recipes/recipe-consumption.se
 import { CashierStockService } from '@modules/stock/cashier-stock.service';
 import { ExpensesService } from '@modules/expenses/expenses.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
+import { DAY_MS, parsePeriod } from './sales-period';
 
-/** Longest period the owner dashboard may ask for (a month, with margin). */
-const MAX_STATS_RANGE_DAYS = 92;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_SERVER_LABEL = 'Sans serveur';
 const NO_DEPARTMENT_LABEL = 'Sans département';
 /** A dish is "not selling" when it has no sale over this many days. */
@@ -253,8 +251,8 @@ export class SalesService extends TenantScopedBaseService<Sale> {
 
   /** Dashboard charts: sales over two periods, dishes sold and not sold. */
   async getAnalytics(query: QuerySalesAnalyticsDto): Promise<SalesAnalytics> {
-    const [from, to] = this.parsePeriod(query.from, query.to);
-    const [previousFrom, previousTo] = this.parsePeriod(query.previousFrom, query.previousTo);
+    const [from, to] = parsePeriod(query.from, query.to);
+    const [previousFrom, previousTo] = parsePeriod(query.previousFrom, query.previousTo);
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
     const unsoldSince = new Date(Date.now() - UNSOLD_WINDOW_DAYS * DAY_MS);
 
@@ -322,21 +320,9 @@ export class SalesService extends TenantScopedBaseService<Sale> {
     };
   }
 
-  private parsePeriod(start: string, end: string): [Date, Date] {
-    const from = new Date(start);
-    const to = new Date(end);
-    if (from.getTime() >= to.getTime()) {
-      throw new BadRequestException('La date de début doit précéder la date de fin.');
-    }
-    if (to.getTime() - from.getTime() > MAX_STATS_RANGE_DAYS * DAY_MS) {
-      throw new BadRequestException(`Période trop longue (${MAX_STATS_RANGE_DAYS} jours au plus).`);
-    }
-    return [from, to];
-  }
-
   /** Owner dashboard figures over [from, to], from the restaurant's sales. */
   async getStats(query: QuerySalesStatsDto): Promise<SalesStats> {
-    const [from, to] = this.parsePeriod(query.from, query.to);
+    const [from, to] = parsePeriod(query.from, query.to);
 
     // Only the columns the figures need; aggregated below rather than in
     // SQL — a month is a few thousand rows at most, and this stays simple

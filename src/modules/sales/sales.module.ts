@@ -7,6 +7,8 @@ import { TableOrderItem } from '../tables/entities/table-order-item.entity';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { SalesController } from './sales.controller';
 import { SalesService } from './sales.service';
+import { SalesStatisticsController } from './sales-statistics.controller';
+import { SalesStatisticsService } from './sales-statistics.service';
 import { StockModule } from '../stock/stock.module';
 import { ExpensesModule } from '../expenses/expenses.module';
 import { DepartmentsModule } from '../departments/departments.module';
@@ -20,8 +22,8 @@ import { RecipesModule } from '../recipes/recipes.module';
     DepartmentsModule,
     RecipesModule,
   ],
-  controllers: [SalesController],
-  providers: [SalesService],
+  controllers: [SalesController, SalesStatisticsController],
+  providers: [SalesService, SalesStatisticsService],
   exports: [SalesService],
 })
 export class SalesModule {}
