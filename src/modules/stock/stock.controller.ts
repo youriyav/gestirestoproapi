@@ -7,13 +7,15 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Query,
   Patch,
   Post,
   UsePipes,
   ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { StockService } from './stock.service';
+import { StockLevels, StockService } from './stock.service';
+import { QueryStockLevelsDto } from './dto/query-stock-levels.dto';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
 import { UpdateStockItemDto } from './dto/update-stock-item.dto';
 import { CreateStockMovementDto } from './dto/create-stock-movement.dto';
@@ -111,6 +113,19 @@ export class StockController {
   async findMovements(@Param('id') id: string): Promise<CustomApiResponse<StockMovement[]>> {
     const movements = await this.stockService.findMovements(id);
     return { success: true, data: movements };
+  }
+
+  @Get(':id/levels')
+  @RequirePermission(['inventory', 'view'])
+  @ApiOperation({ summary: 'Current level and signed movements since a date, for the chart' })
+  @ApiParam({ name: 'id', description: 'Stock item ID (UUID)' })
+  @ApiResponse({ status: 200, description: 'Return the level data.' })
+  @ApiResponse({ status: 404, description: 'Stock item not found.' })
+  async findLevels(
+    @Param('id') id: string,
+    @Query() query: QueryStockLevelsDto,
+  ): Promise<CustomApiResponse<StockLevels>> {
+    return { success: true, data: await this.stockService.findLevels(id, query.from) };
   }
 
   @Post(':id/movements')

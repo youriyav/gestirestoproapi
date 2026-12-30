@@ -1,8 +1,8 @@
 import 'reflect-metadata';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import * as bcrypt from 'bcryptjs';
@@ -474,6 +474,39 @@ describe('Tenant isolation (e2e)', () => {
       expect(body<{ permissions: object }>(res).data.permissions).toEqual({
         menu: ['view', 'create'],
       });
+    });
+  });
+
+  describe('dashboard charts', () => {
+    const asOwnerA = () => ({ Authorization: `Bearer ${ownerAToken}` });
+
+    it("charts only the owner's own restaurant", async () => {
+      const day = { from: '2026-01-01T00:00:00.000Z', to: '2026-01-01T23:59:59.999Z' };
+      const res = await request(app.getHttpServer())
+        .get('/sales/analytics')
+        .query({ ...day, previousFrom: day.from, previousTo: day.to })
+        .set(asOwnerA())
+        .expect(200);
+      const ids = body<{ unsold: { menuItemId: string }[] }>(res).data.unsold.map(
+        (dish) => dish.menuItemId,
+      );
+      expect(ids).toContain(itemA.id);
+      expect(ids).not.toContain(itemB.id);
+
+      const stock = await app
+        .get<DataSource>(getDataSourceToken())
+        .query(
+          `INSERT INTO stock_items (restaurant_id, name, unit) VALUES ($1, 'E2E B', 'kg') RETURNING id`,
+          [restaurantB.id],
+        );
+      await request(app.getHttpServer())
+        .get(`/stock/items/${stock[0].id}/levels`)
+        .query({ from: new Date().toISOString() })
+        .set(asOwnerA())
+        .expect(404);
+      await app
+        .get<DataSource>(getDataSourceToken())
+        .query('DELETE FROM stock_items WHERE id = $1', [stock[0].id]);
     });
   });
 

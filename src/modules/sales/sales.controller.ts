@@ -11,10 +11,11 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { SalesService, SalesStats } from './sales.service';
+import { SalesAnalytics, SalesService, SalesStats } from './sales.service';
 import { CreateSaleDto } from './dto/create-sale.dto';
 import { QuerySalesDto } from './dto/query-sales.dto';
 import { QuerySalesStatsDto } from './dto/query-sales-stats.dto';
+import { QuerySalesAnalyticsDto } from './dto/query-sales-analytics.dto';
 import { Sale } from './entities/sale.entity';
 import { Roles } from '@modules/auth/decorators/roles.decorator';
 import { User } from '@modules/auth/decorators/user.decorator';
@@ -65,6 +66,20 @@ export class SalesController {
   async getStats(@Query() query: QuerySalesStatsDto): Promise<CustomApiResponse<SalesStats>> {
     const stats = await this.salesService.getStats(query);
     return { success: true, data: stats };
+  }
+
+  @Get('analytics')
+  @RequirePermission(['bill', 'view'])
+  @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER)
+  @ApiOperation({
+    summary: 'Dashboard charts: sales of a period and the previous one, dishes sold and unsold',
+  })
+  @ApiResponse({ status: 200, description: 'Sales points, products and unsold dishes.' })
+  @ApiResponse({ status: 400, description: 'Invalid or too long period.' })
+  async getAnalytics(
+    @Query() query: QuerySalesAnalyticsDto,
+  ): Promise<CustomApiResponse<SalesAnalytics>> {
+    return { success: true, data: await this.salesService.getAnalytics(query) };
   }
 
   @Get()

@@ -9,6 +9,7 @@ import { MenuItem } from '../menu/entities/menu-item.entity';
 import { CreateSaleDto } from './dto/create-sale.dto';
 import { QuerySalesDto } from './dto/query-sales.dto';
 import { QuerySalesStatsDto } from './dto/query-sales-stats.dto';
+import { QuerySalesAnalyticsDto } from './dto/query-sales-analytics.dto';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { TABLE_ETAT } from '@shared/enums/table-etat';
@@ -25,6 +26,18 @@ const MAX_STATS_RANGE_DAYS = 92;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_SERVER_LABEL = 'Sans serveur';
 const NO_DEPARTMENT_LABEL = 'Sans département';
+/** A dish is "not selling" when it has no sale over this many days. */
+const UNSOLD_WINDOW_DAYS = 30;
+
+export interface SalesAnalytics {
+  // One point per sale: the client groups them by hour or day, in its own timezone.
+  sales: { at: Date; total: number }[];
+  previousSales: { at: Date; total: number }[];
+  // Every dish sold over the period (off-menu lines grouped by name).
+  products: { menuItemId: string | null; name: string; quantity: number; amount: number }[];
+  // Dishes of the catalogue without a single sale over the last 30 days.
+  unsold: { menuItemId: string; name: string; categoryName: string | null }[];
+}
 
 export interface SalesStats {
   revenue: number;
@@ -238,16 +251,92 @@ export class SalesService extends TenantScopedBaseService<Sale> {
     };
   }
 
-  /** Owner dashboard figures over [from, to], from the restaurant's sales. */
-  async getStats(query: QuerySalesStatsDto): Promise<SalesStats> {
-    const from = new Date(query.from);
-    const to = new Date(query.to);
+  /** Dashboard charts: sales over two periods, dishes sold and not sold. */
+  async getAnalytics(query: QuerySalesAnalyticsDto): Promise<SalesAnalytics> {
+    const [from, to] = this.parsePeriod(query.from, query.to);
+    const [previousFrom, previousTo] = this.parsePeriod(query.previousFrom, query.previousTo);
+    const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
+    const unsoldSince = new Date(Date.now() - UNSOLD_WINDOW_DAYS * DAY_MS);
+
+    const points = async (start: Date, end: Date) => {
+      const sales = await this.saleRepository.find({
+        where: { restaurantId, printedAt: Between(start, end) },
+        select: { id: true, total: true, printedAt: true },
+        order: { printedAt: 'ASC' },
+      });
+      return sales.map((sale) => ({ at: sale.printedAt, total: sale.total }));
+    };
+
+    const [sales, previousSales, productRows, soldRows, menuItems] = await Promise.all([
+      points(from, to),
+      points(previousFrom, previousTo),
+      this.saleItemRepository
+        .createQueryBuilder('item')
+        .innerJoin('item.sale', 'sale')
+        .select('item.menuItemId', 'menuItemId')
+        // A dish renamed during the period keeps a single entry.
+        .addSelect('MAX(item.name)', 'name')
+        .addSelect('SUM(item.quantity)', 'quantity')
+        .addSelect('SUM(item.unitPrice * item.quantity)', 'amount')
+        .where('sale.restaurantId = :restaurantId', { restaurantId })
+        .andWhere('sale.printedAt BETWEEN :from AND :to', { from, to })
+        .groupBy('item.menuItemId')
+        .addGroupBy('CASE WHEN item.menuItemId IS NULL THEN item.name END')
+        .getRawMany<{
+          menuItemId: string | null;
+          name: string;
+          quantity: string | number;
+          amount: string | number;
+        }>(),
+      this.saleItemRepository
+        .createQueryBuilder('item')
+        .innerJoin('item.sale', 'sale')
+        .select('DISTINCT item.menuItemId', 'menuItemId')
+        .where('sale.restaurantId = :restaurantId', { restaurantId })
+        .andWhere('sale.printedAt >= :unsoldSince', { unsoldSince })
+        .getRawMany<{ menuItemId: string | null }>(),
+      this.menuItemRepository.find({
+        where: { restaurantId },
+        relations: ['category'],
+        order: { name: 'ASC' },
+      }),
+    ]);
+
+    const sold = new Set(soldRows.map((row) => row.menuItemId));
+    return {
+      sales,
+      previousSales,
+      products: productRows.map((row) => ({
+        menuItemId: row.menuItemId ?? null,
+        name: row.name,
+        quantity: Number(row.quantity),
+        amount: Number(row.amount),
+      })),
+      unsold: menuItems
+        .filter((item) => !sold.has(item.id))
+        .map((item) => ({
+          menuItemId: item.id,
+          name: item.name,
+          categoryName: item.category?.name ?? null,
+        })),
+    };
+  }
+
+  private parsePeriod(start: string, end: string): [Date, Date] {
+    const from = new Date(start);
+    const to = new Date(end);
     if (from.getTime() >= to.getTime()) {
       throw new BadRequestException('La date de début doit précéder la date de fin.');
     }
     if (to.getTime() - from.getTime() > MAX_STATS_RANGE_DAYS * DAY_MS) {
       throw new BadRequestException(`Période trop longue (${MAX_STATS_RANGE_DAYS} jours au plus).`);
     }
+    return [from, to];
+  }
+
+  /** Owner dashboard figures over [from, to], from the restaurant's sales. */
+  async getStats(query: QuerySalesStatsDto): Promise<SalesStats> {
+    const [from, to] = this.parsePeriod(query.from, query.to);
 
     // Only the columns the figures need; aggregated below rather than in
     // SQL — a month is a few thousand rows at most, and this stays simple

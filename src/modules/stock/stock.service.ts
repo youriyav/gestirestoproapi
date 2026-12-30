@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, MoreThanOrEqual, Repository } from 'typeorm';
 import { StockItem } from './entities/stock-item.entity';
 import { StockMovement } from './entities/stock-movement.entity';
 import { CashierStock } from './entities/cashier-stock.entity';
@@ -20,6 +20,24 @@ import { USER_ROLES } from '@shared/enums/user-roles';
 export interface AlertCandidate {
   stockItem: StockItem;
   crossedBelowThreshold: boolean;
+}
+
+/** Longest level history the chart may ask for. */
+const MAX_LEVEL_RANGE_DAYS = 92;
+
+/** What a movement type does to the central stock (see StockMovementType). */
+const OUTGOING_MOVEMENTS = new Set([
+  StockMovementType.VENTE,
+  StockMovementType.PERTE,
+  StockMovementType.ATTRIBUTION,
+]);
+
+export interface StockLevels {
+  unit: string;
+  alertThreshold: number;
+  quantityOnHand: number;
+  // Signed quantities, oldest first: the past level is rebuilt from today's.
+  movements: { at: Date; delta: number }[];
 }
 
 export interface StockDeduction {
@@ -83,6 +101,32 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       }
       return movement;
     });
+  }
+
+  /** Every movement since `from` (not capped like the history), to chart the level. */
+  async findLevels(stockItemId: string, from: string): Promise<StockLevels> {
+    const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
+    const item = await this.findOneScopedOrFail(stockItemId);
+    const since = new Date(from);
+    if (Date.now() - since.getTime() > MAX_LEVEL_RANGE_DAYS * 24 * 60 * 60 * 1000) {
+      throw new BadRequestException(`Période trop longue (${MAX_LEVEL_RANGE_DAYS} jours au plus).`);
+    }
+
+    const movements = await this.stockMovementRepository.find({
+      where: { restaurantId, stockItemId, createdAt: MoreThanOrEqual(since) },
+      select: { id: true, type: true, quantity: true, createdAt: true },
+      order: { createdAt: 'ASC' },
+    });
+
+    return {
+      unit: item.unit,
+      alertThreshold: item.alertThreshold,
+      quantityOnHand: item.quantityOnHand,
+      movements: movements.map((m) => ({
+        at: m.createdAt,
+        delta: OUTGOING_MOVEMENTS.has(m.type) ? -m.quantity : m.quantity,
+      })),
+    };
   }
 
   async create(dto: CreateStockItemDto): Promise<StockItem> {
