@@ -50,4 +50,44 @@ export class UpdateTicketSettingsDto {
   @MaxLength(TICKET_TEXT_MAX_LENGTH)
   @Matches(MAX_LINES_PATTERN, { message: MAX_LINES_MESSAGE })
   footer?: string;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeName?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeContact?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeHeader?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeOrderInfo?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeItems?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeTotal?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largeFooter?: boolean;
+
+  @ApiPropertyOptional()
+  @IsProvided()
+  @IsBoolean()
+  largePreparation?: boolean;
 }

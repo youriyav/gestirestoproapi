@@ -77,5 +77,7 @@ describe('UpdateTicketSettingsDto', () => {
     ]);
     await expect(errorsFor({ footer: 'a'.repeat(501) })).resolves.toEqual(['footer']);
     await expect(errorsFor({ showLogo: null })).resolves.toEqual(['showLogo']);
+    await expect(errorsFor({ largeTotal: null })).resolves.toEqual(['largeTotal']);
+    await expect(errorsFor({ largePreparation: 'oui' })).resolves.toEqual(['largePreparation']);
   });
 });
