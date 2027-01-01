@@ -65,10 +65,22 @@ export class MenuItem extends BaseEntity {
   @Column({
     name: 'stock_quantity_per_sale',
     type: 'decimal',
-    precision: 12,
-    scale: 3,
+    precision: 14,
+    scale: 6,
     default: 1,
     transformer: decimalTransformer,
   })
   stockQuantityPerSale: number;
+
+  // Dose vendue (baby, verre) d'un produit à contenance. Quand elle est posée,
+  // stockQuantityPerSale en est déduit : dose / contenance.
+  @Column({
+    name: 'stock_serving_cl',
+    type: 'decimal',
+    precision: 8,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  stockServingCl?: number | null;
 }

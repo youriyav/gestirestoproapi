@@ -54,4 +54,16 @@ export class StockItem extends BaseEntity {
     transformer: decimalTransformer,
   })
   costPerUnit?: number | null;
+
+  // Contenance d'une bouteille (whisky, vin) : le produit est alors compté en
+  // bouteilles, et les articles du menu en sortent une dose en cl.
+  @Column({
+    name: 'container_volume_cl',
+    type: 'decimal',
+    precision: 8,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  containerVolumeCl?: number | null;
 }

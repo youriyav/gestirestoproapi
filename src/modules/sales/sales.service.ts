@@ -18,6 +18,7 @@ import { clampClientTimestamp } from '@shared/utils/client-timestamp';
 import { AlertCandidate, StockDeduction } from '@modules/stock/stock.service';
 import { RecipeConsumptionService } from '@modules/recipes/recipe-consumption.service';
 import { CashierStockService } from '@modules/stock/cashier-stock.service';
+import { BarConsumptionService } from '@modules/stock/bar-consumption.service';
 import { ExpensesService } from '@modules/expenses/expenses.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
 import { DAY_MS, parsePeriod } from './sales-period';
@@ -74,6 +75,7 @@ export class SalesService extends TenantScopedBaseService<Sale> {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly cashierStockService: CashierStockService,
+    private readonly barConsumptionService: BarConsumptionService,
     private readonly expensesService: ExpensesService,
     private readonly departmentsService: DepartmentsService,
     private readonly recipeConsumptionService: RecipeConsumptionService,
@@ -105,9 +107,9 @@ export class SalesService extends TenantScopedBaseService<Sale> {
     }
 
     // Pure reads, resolved before opening the transaction. A sale item with
-    // no menuItemId (custom/off-menu line), or whose MenuItem has no
-    // stockItemId, is simply absent from `deductions` — the whole stock
-    // system is then a no-op for a sale with nothing stock-linked in it.
+    // no menuItemId (custom/off-menu line), or whose MenuItem takes nothing
+    // from the bar (no linked product, no cocktail recipe), is simply absent
+    // from `deductions`.
     const menuItemIds = [
       ...new Set(dto.items.map((item) => item.menuItemId).filter((id): id is string => !!id)),
     ];
@@ -133,16 +135,13 @@ export class SalesService extends TenantScopedBaseService<Sale> {
       return { departmentId: department?.id ?? null, departmentName: department?.name ?? null };
     };
 
-    const deductions: StockDeduction[] = dto.items.flatMap((item) => {
-      const menuItem = item.menuItemId ? menuItemById.get(item.menuItemId) : undefined;
-      if (!menuItem?.stockItemId) return [];
-      return [
-        {
-          stockItemId: menuItem.stockItemId,
-          quantity: item.quantity * menuItem.stockQuantityPerSale,
-        },
-      ];
-    });
+    const components = await this.barConsumptionService.componentsFor(restaurantId, menuItems);
+    const deductions: StockDeduction[] = dto.items.flatMap((item) =>
+      (components.get(item.menuItemId ?? '') ?? []).map((component) => ({
+        stockItemId: component.stockItemId,
+        quantity: item.quantity * component.quantity,
+      })),
+    );
 
     let recipeAlerts: AlertCandidate[] = [];
     const sale = await this.dataSource.transaction(async (manager) => {

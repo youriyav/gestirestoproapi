@@ -140,6 +140,17 @@ export class CreateMenuItemDto {
 
   @ApiPropertyOptional({
     description:
+      'Volume served per sale in cl (baby, glass) for a stock item that has a bottle volume. Overrides stockQuantityPerSale. null = none.',
+    example: 2,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.1)
+  stockServingCl?: number | null;
+
+  @ApiPropertyOptional({
+    description:
       "Department overriding the category's one (e.g. a cocktail made in the kitchen). null = same as the category.",
     nullable: true,
   })

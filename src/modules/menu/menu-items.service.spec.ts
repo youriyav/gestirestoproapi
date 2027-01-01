@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { MenuItemsService } from './menu-items.service';
 import { MenuItem } from './entities/menu-item.entity';
@@ -9,6 +9,7 @@ import { MinioService } from '@modules/storage/minio.service';
 import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
 import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
 import { StockService } from '@modules/stock/stock.service';
+import { BarConsumptionService } from '@modules/stock/bar-consumption.service';
 import { MENU_IMAGE_UPLOAD_PATH } from './menu.constants';
 import { MenusService } from './menus.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
@@ -85,6 +86,7 @@ describe('MenuItemsService', () => {
         },
         { provide: TenantContextService, useValue: tenantContext },
         { provide: DepartmentsService, useValue: { assertBelongsToRestaurant: jest.fn() } },
+        { provide: BarConsumptionService, useValue: { componentsFor: jest.fn().mockResolvedValue(new Map()) } },
       ],
     }).compile();
 
@@ -189,14 +191,65 @@ describe('MenuItemsService', () => {
       const items = await service.findAllAdmin();
 
       expect(items).toEqual([
-        { id: 'item-1', name: 'Loaded Fries', price: 7000, isAvailable: true },
-        { id: 'item-2', name: 'Orphan', price: 0, isAvailable: false },
+        { id: 'item-1', name: 'Loaded Fries', price: 7000, isAvailable: true, barComponents: [] },
+        { id: 'item-2', name: 'Orphan', price: 0, isAvailable: false, barComponents: [] },
       ]);
     });
   });
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('doses of a bottle', () => {
+    const bottle = { id: 'chivas', kind: 'finished', unit: 'bouteille', containerVolumeCl: 70 };
+    const baby = {
+      id: 'item-1',
+      categoryId: 'cat-1',
+      restaurantId: RESTAURANT_A,
+      stockItemId: 'chivas',
+      stockServingCl: 2,
+      stockQuantityPerSale: 0.028571,
+    };
+
+    beforeEach(() => {
+      categoryRepository.findOne!.mockResolvedValue({ id: 'cat-1' });
+      itemRepository.findOne!.mockResolvedValue({ ...baby, category: { id: 'cat-1' } });
+      itemRepository.save!.mockResolvedValue(baby);
+      stockService.findOneScopedOrFail.mockResolvedValue(bottle);
+    });
+
+    const written = () => itemRepository.update!.mock.calls[0][1];
+
+    it('derives the quantity per sale from the dose', async () => {
+      await service.create({ name: 'Chivas baby', categoryId: 'cat-1', stockItemId: 'chivas', stockServingCl: 2 });
+      expect(itemRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ stockServingCl: 2, stockQuantityPerSale: 0.028571 }),
+      );
+    });
+
+    it('refuses a dose on a product without a bottle volume', async () => {
+      stockService.findOneScopedOrFail.mockResolvedValue({ ...bottle, containerVolumeCl: null });
+      await expect(
+        service.create({ name: 'Coca', categoryId: 'cat-1', stockItemId: 'chivas', stockServingCl: 2 }),
+      ).rejects.toThrow(BadRequestException);
+      expect(itemRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('keeps the dose when an app that ignores doses sends a quantity', async () => {
+      await service.update('item-1', { stockQuantityPerSale: 0.029 });
+      expect(written()).toEqual(expect.objectContaining({ stockServingCl: 2, stockQuantityPerSale: 0.028571 }));
+    });
+
+    it('goes back to a whole bottle when the dose is removed', async () => {
+      await service.update('item-1', { stockServingCl: null });
+      expect(written()).toEqual(expect.objectContaining({ stockServingCl: null, stockQuantityPerSale: 1 }));
+    });
+
+    it('drops the dose when the product is unlinked', async () => {
+      await service.update('item-1', { stockItemId: null } as never);
+      expect(written()).toEqual(expect.objectContaining({ stockServingCl: null }));
+    });
   });
 
   describe('create', () => {

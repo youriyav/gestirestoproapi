@@ -39,6 +39,7 @@ describe('SalesService.getAnalytics', () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
     { getRestaurantIdOrThrow: () => 'r1' } as never,
   );
 

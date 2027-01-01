@@ -9,6 +9,9 @@ import { MenuItem } from '../menu/entities/menu-item.entity';
 import { StockItem } from '../stock/entities/stock-item.entity';
 import { StockMovement } from '../stock/entities/stock-movement.entity';
 import { CashierStockService } from '../stock/cashier-stock.service';
+import { BarConsumptionService } from '../stock/bar-consumption.service';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
+import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
 import { UsersService } from '../users/users.service';
 import { MailService } from '../mail/mail.service';
 import { ExpensesService } from '../expenses/expenses.service';
@@ -118,6 +121,9 @@ describe('SalesService (sale-time deduction from the seller\'s stock allocation)
       providers: [
         SalesService,
         { provide: CashierStockService, useValue: cashierStockService },
+        BarConsumptionService,
+        { provide: getRepositoryToken(RecipeIngredient), useValue: { find: jest.fn().mockResolvedValue([]) } },
+        { provide: getRepositoryToken(RecipePortion), useValue: { find: jest.fn().mockResolvedValue([]) } },
         {
           provide: RecipeConsumptionService,
           useValue: { settleForSale: jest.fn().mockResolvedValue([]), sendAlerts: jest.fn() },

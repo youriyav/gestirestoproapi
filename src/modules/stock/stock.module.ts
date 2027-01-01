@@ -13,11 +13,26 @@ import { StockCountController } from './stock-count.controller';
 import { StockCountService } from './stock-count.service';
 import { UsersModule } from '@modules/users/users.module';
 import { MailModule } from '@modules/mail/mail.module';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
+import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
+import { BarConsumptionService } from './bar-consumption.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([StockItem, StockMovement, CashierStock, CashierStockMovement, StockCount]), UsersModule, MailModule],
+  imports: [
+    TypeOrmModule.forFeature([
+      StockItem,
+      StockMovement,
+      CashierStock,
+      CashierStockMovement,
+      StockCount,
+      RecipeIngredient,
+      RecipePortion,
+    ]),
+    UsersModule,
+    MailModule,
+  ],
   controllers: [StockController, CashierStockController, StockCountController],
-  providers: [StockService, CashierStockService, StockCountService],
-  exports: [StockService, CashierStockService],
+  providers: [StockService, CashierStockService, StockCountService, BarConsumptionService],
+  exports: [StockService, CashierStockService, BarConsumptionService],
 })
 export class StockModule {}

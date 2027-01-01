@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, Repository } from 'typeorm';
 import { MenuItem } from './entities/menu-item.entity';
@@ -11,6 +11,10 @@ import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.ser
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { MinioService } from '@modules/storage/minio.service';
 import { StockService } from '@modules/stock/stock.service';
+import { StockItem } from '@modules/stock/entities/stock-item.entity';
+import { BarConsumptionService } from '@modules/stock/bar-consumption.service';
+import { StockDeduction } from '@modules/stock/stock.service';
+import { roundQuantity } from '@shared/utils/units';
 import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { MENU_IMAGE_UPLOAD_PATH } from './menu.constants';
 import { CatalogPrice, MenuPlacement, MenusService } from './menus.service';
@@ -21,7 +25,11 @@ import { DepartmentsService } from '@modules/departments/departments.service';
  * price/availability in the default menu (see MenusService.findCatalogPrices).
  * Prices are set per menu through the menus API.
  */
-export type CatalogMenuItem = MenuItem & CatalogPrice;
+export type CatalogMenuItem = MenuItem &
+  CatalogPrice & {
+    /** Sorties de dotation par unité vendue, pour le calcul hors ligne de la caisse. */
+    barComponents?: StockDeduction[];
+  };
 
 const NOT_IN_ANY_MENU: CatalogPrice = { price: 0, isAvailable: false };
 
@@ -42,6 +50,7 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     private readonly stockService: StockService,
     private readonly menusService: MenusService,
     private readonly departmentsService: DepartmentsService,
+    private readonly barConsumptionService: BarConsumptionService,
     tenantContext: TenantContextService,
   ) {
     super(itemRepository, tenantContext);
@@ -52,7 +61,15 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       this.findAllScoped(undefined, { relations: ['category'], order: { order: 'ASC' } }),
       this.menusService.findCatalogPrices(),
     ]);
-    return items.map((item) => ({ ...item, ...(prices.get(item.id) ?? NOT_IN_ANY_MENU) }));
+    const components = await this.barConsumptionService.componentsFor(
+      this.tenantContext.getRestaurantIdOrThrow(),
+      items,
+    );
+    return items.map((item) => ({
+      ...item,
+      ...(prices.get(item.id) ?? NOT_IN_ANY_MENU),
+      barComponents: components.get(item.id) ?? [],
+    }));
   }
 
   async findOne(id: string): Promise<CatalogMenuItem> {
@@ -76,14 +93,16 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
       throw new NotFoundException(`Category with ID ${createMenuItemDto.categoryId} not found`);
     }
 
-    if (createMenuItemDto.stockItemId) {
-      await this.assertFinishedProduct(createMenuItemDto.stockItemId);
-    }
+    const linked = createMenuItemDto.stockItemId
+      ? await this.assertFinishedProduct(createMenuItemDto.stockItemId)
+      : null;
+    const servingQuantity = this.servingQuantity(createMenuItemDto.stockServingCl, linked);
     if (createMenuItemDto.departmentId) {
       await this.departmentsService.assertBelongsToRestaurant(createMenuItemDto.departmentId);
     }
 
     const { menus, price, isAvailable, trackStock, ...catalog } = createMenuItemDto;
+    if (servingQuantity !== null) catalog.stockQuantityPerSale = servingQuantity;
     if (trackStock && !catalog.stockItemId) {
       catalog.stockItemId = (await this.stockService.findOrCreateByName(catalog.name)).id;
     }
@@ -135,12 +154,14 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
     if (updateMenuItemDto.stockItemId && updateMenuItemDto.stockItemId !== item.stockItemId) {
       await this.assertFinishedProduct(updateMenuItemDto.stockItemId);
     }
+    const serving = await this.resolveServing(item, updateMenuItemDto);
     // Same for a department: never another restaurant's. null clears it.
     if (updateMenuItemDto.departmentId) {
       await this.departmentsService.assertBelongsToRestaurant(updateMenuItemDto.departmentId);
     }
 
     const { price, isAvailable, trackStock, ...catalog } = updateMenuItemDto;
+    Object.assign(catalog, serving);
     if (trackStock && !catalog.stockItemId && !item.stockItemId) {
       catalog.stockItemId = (await this.stockService.findOrCreateByName(catalog.name ?? item.name)).id;
     }
@@ -198,13 +219,52 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
   }
 
   /** 404 if it isn't this restaurant's; kitchen ingredients go through recipes. */
-  private async assertFinishedProduct(stockItemId: string): Promise<void> {
+  private async assertFinishedProduct(stockItemId: string): Promise<StockItem> {
     const stockItem = await this.stockService.findOneScopedOrFail(stockItemId);
     if (stockItem?.kind === StockItemKind.INGREDIENT) {
       throw new ConflictException(
         'Un ingrédient de cuisine ne se lie pas directement à un plat : utilisez la page Recettes.',
       );
     }
+    return stockItem;
+  }
+
+  /** La quantité de stock d'une dose, ou null sans dose. */
+  private servingQuantity(servingCl: number | null | undefined, stockItem: StockItem | null): number | null {
+    if (!servingCl) return null;
+    if (!stockItem?.containerVolumeCl) {
+      throw new BadRequestException(
+        'Pour vendre en dose, reliez une bouteille dont la contenance est renseignée (page Stock).',
+      );
+    }
+    return roundQuantity(servingCl / stockItem.containerVolumeCl);
+  }
+
+  /**
+   * Champs de dose à écrire à la modification. Une dose enregistrée prime sur la
+   * quantité envoyée : une app qui ignore les doses ne l'écrase pas.
+   */
+  private async resolveServing(
+    item: MenuItem,
+    dto: UpdateMenuItemDto,
+  ): Promise<{ stockServingCl?: number | null; stockQuantityPerSale?: number }> {
+    const stockItemId = dto.stockItemId !== undefined ? dto.stockItemId : item.stockItemId;
+    const stored = item.stockServingCl ?? null;
+    const wanted = dto.stockServingCl !== undefined ? dto.stockServingCl : stored;
+    const cleared = { stockServingCl: null, stockQuantityPerSale: dto.stockQuantityPerSale ?? 1 };
+
+    if (!wanted) {
+      if (!stored) return {};
+      return cleared;
+    }
+    if (!stockItemId) {
+      if (dto.stockServingCl) this.servingQuantity(wanted, null);
+      return cleared;
+    }
+    const stockItem = await this.stockService.findOneScopedOrFail(stockItemId);
+    // Produit remplacé par un autre sans contenance, sans nouvelle dose : la dose disparaît.
+    if (dto.stockServingCl === undefined && !stockItem.containerVolumeCl) return cleared;
+    return { stockServingCl: wanted, stockQuantityPerSale: this.servingQuantity(wanted, stockItem)! };
   }
 
   private async findCatalogItemOrFail(id: string): Promise<CatalogMenuItem> {

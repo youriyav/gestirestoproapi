@@ -34,6 +34,6 @@ export class CashierStock extends BaseEntity {
   @JoinColumn({ name: 'stock_item_id' })
   stockItem: StockItem;
 
-  @Column({ type: 'decimal', precision: 12, scale: 3, default: 0, transformer: decimalTransformer })
+  @Column({ type: 'decimal', precision: 14, scale: 6, default: 0, transformer: decimalTransformer })
   quantity: number;
 }

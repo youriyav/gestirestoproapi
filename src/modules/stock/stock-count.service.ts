@@ -8,7 +8,7 @@ import { CreateStockCountDto } from './dto/create-stock-count.dto';
 import { AlertCandidate, StockService } from './stock.service';
 import { StockMovementType } from '@shared/enums/stock-movement-type';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
-import { roundQuantity } from '@shared/utils/units';
+import { quantityTolerance, roundQuantity } from '@shared/utils/units';
 
 /** Inventaire physique : compare le comptage au stock théorique et corrige l'écart. */
 @Injectable()
@@ -40,7 +40,8 @@ export class StockCountService {
         });
         if (!item) throw new NotFoundException('Produit de stock introuvable.');
 
-        const difference = roundQuantity(line.countedQuantity - item.quantityOnHand);
+        const gap = roundQuantity(line.countedQuantity - item.quantityOnHand);
+        const difference = Math.abs(gap) < quantityTolerance(item) ? 0 : gap;
         lines.push({
           stockItemId: item.id,
           theoreticalQuantity: item.quantityOnHand,

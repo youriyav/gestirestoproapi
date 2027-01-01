@@ -7,8 +7,7 @@ import { MenuItem } from '../menu/entities/menu-item.entity';
 import { StockItem } from '../stock/entities/stock-item.entity';
 import { ReplaceRecipeDto } from './dto/replace-recipe.dto';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
-import { convertQuantity, roundQuantity } from '@shared/utils/units';
-import { StockItemKind } from '@shared/enums/stock-item-kind';
+import { roundQuantity, toStockQuantity } from '@shared/utils/units';
 
 export interface Recipe {
   menuItemId: string;
@@ -45,16 +44,16 @@ export class RecipesService {
   ) {}
 
   /**
-   * Les plats de cuisine (ou non classés), avec leur recette. Les boissons — liées
-   * à un produit fini ou du département Bar — sont masquées, sauf si elles ont
-   * déjà une recette, pour pouvoir la supprimer.
+   * Les plats et cocktails, avec leur recette. Les articles reliés directement à
+   * un produit fini (bouteille, soda) sont masqués, sauf s'ils ont déjà une
+   * recette, pour pouvoir la supprimer.
    */
   async findAll(): Promise<Recipe[]> {
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
     const [items, ingredients, portions] = await Promise.all([
       this.menuItemRepository.find({
         where: { restaurantId },
-        relations: ['category', 'category.department', 'department'],
+        relations: ['category'],
         order: { name: 'ASC' },
       }),
       this.ingredientRepository.find({
@@ -66,7 +65,7 @@ export class RecipesService {
     ]);
     const withRecipe = new Set([...ingredients, ...portions].map((line) => line.menuItemId));
     return items
-      .filter((item) => withRecipe.has(item.id) || this.isKitchenDish(item))
+      .filter((item) => withRecipe.has(item.id) || !item.stockItemId)
       .map((item) =>
         this.toRecipe(item, ingredients, portions.find((portion) => portion.menuItemId === item.id)),
       );
@@ -90,12 +89,10 @@ export class RecipesService {
     for (const line of dto.ingredients) {
       const stockItem = stockById.get(line.stockItemId);
       if (!stockItem) throw new NotFoundException('Produit de stock introuvable.');
-      if (stockItem.kind !== StockItemKind.INGREDIENT) {
-        throw new BadRequestException(`« ${stockItem.name} » n'est pas un ingrédient de cuisine.`);
-      }
-      if (convertQuantity(line.quantity, line.unit, stockItem.unit) === null) {
+      if (toStockQuantity(line.quantity, line.unit, stockItem) === null) {
+        const tracked = stockItem.containerVolumeCl ? 'bouteilles (saisir en cl)' : stockItem.unit;
         throw new BadRequestException(
-          `« ${stockItem.name} » est suivi en ${stockItem.unit} : l'unité « ${line.unit} » n'est pas compatible.`,
+          `« ${stockItem.name} » est suivi en ${tracked} : l'unité « ${line.unit} » n'est pas compatible.`,
         );
       }
     }
@@ -157,11 +154,6 @@ export class RecipesService {
     });
     item.stockItemId = null;
     return this.toRecipe(item, ingredients, { ...portion, baseMenuItem: base });
-  }
-
-  private isKitchenDish(item: MenuItem): boolean {
-    const department = item.department ?? item.category?.department;
-    return !item.stockItemId && department?.name.trim().toLowerCase() !== 'bar';
   }
 
   private toRecipe(item: MenuItem, ingredients: RecipeIngredient[], portion?: RecipePortion): Recipe {

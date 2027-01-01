@@ -113,7 +113,7 @@ describe('StockService — applyMovement sign convention (via recordMovement)', 
     await service.recordMovement('stock-1', { type: StockMovementType.PERTE, quantity: 2 } as never);
     expect(mailService.sendLowStockAlert).toHaveBeenCalledWith(
       'owner@example.com',
-      expect.objectContaining({ itemName: 'Item', quantityOnHand: 4, alertThreshold: 5 }),
+      expect.objectContaining({ itemName: 'Item', quantityLabel: '4 kg', thresholdLabel: '5 kg' }),
     );
   });
 

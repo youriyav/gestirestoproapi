@@ -11,6 +11,9 @@ import { User } from '../users/users.entity';
 import { Emplacement } from '../emplacements/entities/emplacement.entity';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { CashierStockService } from '../stock/cashier-stock.service';
+import { BarConsumptionService } from '../stock/bar-consumption.service';
+import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
+import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
 import { RecipeConsumptionService } from '../recipes/recipe-consumption.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { USER_ROLES } from '@shared/enums/user-roles';
@@ -72,6 +75,9 @@ describe('TablesService', () => {
         { provide: getRepositoryToken(TableOrderItem), useValue: createMockRepository() },
         { provide: getRepositoryToken(MenuItem), useValue: createMockRepository() },
         { provide: CashierStockService, useValue: cashierStockService },
+        BarConsumptionService,
+        { provide: getRepositoryToken(RecipeIngredient), useValue: { find: jest.fn().mockResolvedValue([]) } },
+        { provide: getRepositoryToken(RecipePortion), useValue: { find: jest.fn().mockResolvedValue([]) } },
         { provide: MenusService, useValue: menusService },
         {
           provide: RecipeConsumptionService,

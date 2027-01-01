@@ -33,7 +33,7 @@ export class CashierStockMovement extends BaseEntity {
   type: CashierStockMovementType;
 
   // Toujours positive : le signe vient du type.
-  @Column({ type: 'decimal', precision: 12, scale: 3, transformer: decimalTransformer })
+  @Column({ type: 'decimal', precision: 14, scale: 6, transformer: decimalTransformer })
   quantity: number;
 
   // Pour une VENTE : la vente qui a fait sortir la quantité.

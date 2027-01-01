@@ -15,6 +15,7 @@ import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { StockMovementType } from '@shared/enums/stock-movement-type';
 import { CashierStockMovementType } from '@shared/enums/cashier-stock-movement-type';
 import { USER_ROLES } from '@shared/enums/user-roles';
+import { quantityTolerance } from '@shared/utils/units';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { User } from '@modules/users/users.entity';
 
@@ -24,6 +25,7 @@ export interface CashierBalance {
   stockItemId: string;
   name: string;
   unit: string;
+  containerVolumeCl: number | null;
   /** Restante : solde actuel. */
   quantity: number;
   /** Coût d'achat unitaire du produit (null si non renseigné). */
@@ -100,12 +102,12 @@ export class CashierStockService {
     const userId = this.tenantContext.getUserId() ?? null;
 
     await this.dataSource.transaction(async (manager) => {
-      await this.assertCashierAndItem(manager, restaurantId, dto.cashierId, dto.stockItemId);
+      const item = await this.assertCashierAndItem(manager, restaurantId, dto.cashierId, dto.stockItemId);
       const current = await manager.getRepository(CashierStock).findOne({
         where: { cashierId: dto.cashierId, stockItemId: dto.stockItemId, restaurantId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!current || current.quantity < dto.quantity) {
+      if (!current || current.quantity + quantityTolerance(item) < dto.quantity) {
         throw new BadRequestException(
           `Le caissier ne détient que ${current?.quantity ?? 0} de ce produit.`,
         );
@@ -204,6 +206,7 @@ export class CashierStockService {
         cashierId: dto.cashierId,
         stockItemId: dto.stockItemId,
         target: dto.quantity,
+        tolerance: quantityTolerance(item),
         reason: dto.reason ?? 'Modification',
       });
     });
@@ -221,6 +224,8 @@ export class CashierStockService {
       cashierId: string;
       stockItemId: string;
       target: number;
+      /** Saisie en bouteilles + cl : un écart d'arrondi n'est pas une modification. */
+      tolerance?: number;
       reason: string | null;
     },
   ): Promise<AlertCandidate | null> {
@@ -230,7 +235,7 @@ export class CashierStockService {
     });
     const before = current?.quantity ?? 0;
     const balanceDelta = p.target - before;
-    if (balanceDelta === 0) return null;
+    if (balanceDelta === 0 || (p.target !== 0 && Math.abs(balanceDelta) < (p.tolerance ?? 0))) return null;
 
     const centralDelta = Math.max(p.target, 0) - Math.max(before, 0);
     let alert: AlertCandidate | null = null;
@@ -384,7 +389,7 @@ export class CashierStockService {
     const remaining: StockDeduction[] = [];
     for (const [stockItemId, needed] of neededByItem) {
       const quantity = needed - Math.max(0, reservedByItem.get(stockItemId) ?? 0);
-      if (quantity > 0.0005) remaining.push({ stockItemId, quantity });
+      if (quantity > 1e-5) remaining.push({ stockItemId, quantity });
     }
 
     await manager
@@ -477,6 +482,7 @@ export class CashierStockService {
       stockItemId: row.stockItemId,
       name: row.stockItem.name,
       unit: row.stockItem.unit,
+      containerVolumeCl: row.stockItem.containerVolumeCl ?? null,
       quantity: row.quantity,
       costPerUnit,
       soldQuantity,

@@ -5,7 +5,7 @@ import { StockItem } from './entities/stock-item.entity';
 import { StockMovement } from './entities/stock-movement.entity';
 import { CashierStock } from './entities/cashier-stock.entity';
 import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
-import { convertQuantity } from '@shared/utils/units';
+import { formatStockQuantity, StockUnitInfo, toStockQuantity } from '@shared/utils/units';
 import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
 import { UpdateStockItemDto } from './dto/update-stock-item.dto';
@@ -34,6 +34,7 @@ const OUTGOING_MOVEMENTS = new Set([
 
 export interface StockLevels {
   unit: string;
+  containerVolumeCl: number | null;
   alertThreshold: number;
   quantityOnHand: number;
   // Signed quantities, oldest first: the past level is rebuilt from today's.
@@ -120,6 +121,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
 
     return {
       unit: item.unit,
+      containerVolumeCl: item.containerVolumeCl ?? null,
       alertThreshold: item.alertThreshold,
       quantityOnHand: item.quantityOnHand,
       movements: movements.map((m) => ({
@@ -130,38 +132,75 @@ export class StockService extends TenantScopedBaseService<StockItem> {
   }
 
   async create(dto: CreateStockItemDto): Promise<StockItem> {
+    if (dto.containerVolumeCl) this.assertCanHaveVolume(dto.kind ?? StockItemKind.FINISHED);
     return this.saveScoped({
       name: dto.name,
       unit: dto.unit,
       kind: dto.kind ?? StockItemKind.FINISHED,
       alertThreshold: dto.alertThreshold ?? 0,
       costPerUnit: dto.costPerUnit ?? null,
+      containerVolumeCl: dto.containerVolumeCl ?? null,
     });
   }
 
   async update(id: string, dto: UpdateStockItemDto): Promise<StockItem> {
-    if (dto.unit !== undefined || dto.kind !== undefined) {
-      const item = await this.findOneScopedOrFail(id);
-      if (dto.unit !== undefined) await this.assertUnitFitsRecipes(item, dto.unit);
-      if (dto.kind !== undefined && dto.kind !== item.kind) await this.assertKindCanChange(id, dto.kind);
+    const touchesRules =
+      dto.unit !== undefined || dto.kind !== undefined || dto.containerVolumeCl !== undefined;
+    if (!touchesRules) return this.updateScoped(id, dto);
+
+    const item = await this.findOneScopedOrFail(id);
+    const kind = dto.kind ?? item.kind;
+    const volume = dto.containerVolumeCl !== undefined ? dto.containerVolumeCl : item.containerVolumeCl;
+    const volumeChanged = (volume ?? null) !== (item.containerVolumeCl ?? null);
+    if (volume) this.assertCanHaveVolume(kind);
+    if (dto.kind !== undefined && dto.kind !== item.kind) await this.assertKindCanChange(id, dto.kind);
+    if (dto.unit !== undefined || volumeChanged) {
+      await this.assertUnitFitsRecipes(item, { unit: dto.unit ?? item.unit, containerVolumeCl: volume });
     }
-    return this.updateScoped(id, dto);
+    if (volumeChanged && !volume) await this.assertNoServing(id);
+
+    const updated = await this.updateScoped(id, dto);
+    if (volumeChanged && volume) {
+      // Les articles vendus en dose suivent la nouvelle contenance.
+      await this.dataSource.query(
+        'UPDATE "menu_items" SET "stock_quantity_per_sale" = ROUND("stock_serving_cl" / $2, 6) WHERE "stock_item_id" = $1 AND "stock_serving_cl" IS NOT NULL',
+        [id, volume],
+      );
+    }
+    return updated;
+  }
+
+  private assertCanHaveVolume(kind: StockItemKind): void {
+    if (kind === StockItemKind.INGREDIENT) {
+      throw new BadRequestException('La contenance concerne les bouteilles vendues au bar, pas les ingrédients.');
+    }
+  }
+
+  private async assertNoServing(id: string): Promise<void> {
+    const used: unknown[] = await this.dataSource.query(
+      'SELECT 1 FROM "menu_items" WHERE "stock_item_id" = $1 AND "stock_serving_cl" IS NOT NULL AND "deletedAt" IS NULL LIMIT 1',
+      [id],
+    );
+    if (used.length > 0) {
+      throw new ConflictException(
+        "Des articles du menu vendent ce produit en dose (baby, verre) : changez-les d'abord.",
+      );
+    }
   }
 
   /** Un produit ne change de type que s'il n'est plus utilisé comme l'ancien. */
   private async assertKindCanChange(id: string, kind: StockItemKind): Promise<void> {
-    if (kind === StockItemKind.FINISHED) {
-      const used: unknown[] = await this.dataSource.query(
-        'SELECT 1 FROM "recipe_ingredients" ri JOIN "menu_items" mi ON mi."id" = ri."menu_item_id" WHERE ri."stock_item_id" = $1 AND mi."deletedAt" IS NULL LIMIT 1',
-        [id],
-      );
-      if (used.length > 0) {
-        throw new ConflictException("Ce produit entre dans une recette : retirez-l'en d'abord.");
-      }
-      return;
+    // Le type décide d'où sort le produit d'une recette (stock central ou dotation).
+    const inRecipe: unknown[] = await this.dataSource.query(
+      'SELECT 1 FROM "recipe_ingredients" ri JOIN "menu_items" mi ON mi."id" = ri."menu_item_id" WHERE ri."stock_item_id" = $1 AND mi."deletedAt" IS NULL LIMIT 1',
+      [id],
+    );
+    if (inRecipe.length > 0) {
+      throw new ConflictException("Ce produit entre dans une recette : retirez-l'en d'abord.");
     }
+    if (kind === StockItemKind.FINISHED) return;
     const used: unknown[] = await this.dataSource.query(
-      'SELECT 1 FROM "menu_items" WHERE "stock_item_id" = $1 AND "deletedAt" IS NULL UNION ALL SELECT 1 FROM "cashier_stock" WHERE "stock_item_id" = $1 AND "quantity" <> 0 LIMIT 1',
+      'SELECT 1 FROM "menu_items" WHERE "stock_item_id" = $1 AND "deletedAt" IS NULL UNION ALL SELECT 1 FROM "cashier_stock" WHERE "stock_item_id" = $1 AND ABS("quantity") > 0.001 LIMIT 1',
       [id],
     );
     if (used.length > 0) {
@@ -171,14 +210,14 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     }
   }
 
-  private async assertUnitFitsRecipes(item: StockItem, unit: string): Promise<void> {
-    if (unit === item.unit) return;
+  private async assertUnitFitsRecipes(item: StockItem, next: StockUnitInfo): Promise<void> {
+    if (next.unit === item.unit && (next.containerVolumeCl ?? null) === (item.containerVolumeCl ?? null)) return;
     const lines = await this.dataSource
       .getRepository(RecipeIngredient)
       .find({ where: { restaurantId: item.restaurantId, stockItemId: item.id } });
-    if (lines.some((line) => convertQuantity(line.quantity, line.unit, unit) === null)) {
+    if (lines.some((line) => toStockQuantity(line.quantity, line.unit, next) === null)) {
       throw new BadRequestException(
-        `Des recettes utilisent ce produit avec une unité incompatible avec « ${unit} ».`,
+        `Des recettes utilisent ce produit avec une unité incompatible avec « ${next.unit} ».`,
       );
     }
   }
@@ -205,7 +244,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       const held = await manager
         .getRepository(CashierStock)
         .createQueryBuilder('cs')
-        .where('cs.stockItemId = :id AND cs.quantity <> 0', { id })
+        .where('cs.stockItemId = :id AND ABS(cs.quantity) > 0.001', { id })
         .getCount();
       if (held > 0) {
         throw new ConflictException(
@@ -358,9 +397,8 @@ export class StockService extends TenantScopedBaseService<StockItem> {
 
       await this.mailService.sendLowStockAlert(owner.email, {
         itemName: alert.stockItem.name,
-        quantityOnHand: alert.stockItem.quantityOnHand,
-        unit: alert.stockItem.unit,
-        alertThreshold: alert.stockItem.alertThreshold,
+        quantityLabel: formatStockQuantity(alert.stockItem.quantityOnHand, alert.stockItem),
+        thresholdLabel: formatStockQuantity(alert.stockItem.alertThreshold, alert.stockItem),
       });
     }
   }

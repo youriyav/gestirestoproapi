@@ -37,4 +37,14 @@ export class CreateStockItemDto {
   @IsNumber()
   @Min(0)
   costPerUnit?: number;
+
+  @ApiPropertyOptional({
+    description: 'Bottle volume in cl (whisky, wine): the item is then counted in bottles. Finished products only.',
+    example: 70,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  containerVolumeCl?: number | null;
 }

@@ -27,6 +27,7 @@ import { MenusService } from '../menu/menus.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { CashierStockService } from '../stock/cashier-stock.service';
+import { BarConsumptionService } from '../stock/bar-consumption.service';
 import { orderedAtFromClientId, RecipeConsumptionService } from '../recipes/recipe-consumption.service';
 
 export interface AggregatedOrderLine {
@@ -57,6 +58,7 @@ export class TablesService extends TenantScopedBaseService<Table> {
     private readonly menusService: MenusService,
     private readonly departmentsService: DepartmentsService,
     private readonly recipeConsumptionService: RecipeConsumptionService,
+    private readonly barConsumptionService: BarConsumptionService,
     tenantContext: TenantContextService,
   ) {
     super(tableRepository, tenantContext);
@@ -135,7 +137,7 @@ export class TablesService extends TenantScopedBaseService<Table> {
   }
 
   /**
-   * Un caissier qui ajoute (ou retire) un plat relié à un produit de stock fait
+   * Un caissier qui ajoute (ou retire) une boisson (produit lié ou cocktail) fait
    * baisser (ou remonter) sa dotation tout de suite. Ne fait jamais échouer
    * l'enregistrement de la commande : la file mobile abandonne les événements
    * rejetés.
@@ -153,14 +155,17 @@ export class TablesService extends TenantScopedBaseService<Table> {
       const menuItem = await this.menuItemRepository.findOne({
         where: { id: dto.menuItemId, restaurantId },
       });
-      if (!menuItem?.stockItemId) return;
-      await this.cashierStockService.reserveForOrderItem({
-        restaurantId,
-        cashierId,
-        tableId,
-        stockItemId: menuItem.stockItemId,
-        quantity: dto.quantity * menuItem.stockQuantityPerSale,
-      });
+      if (!menuItem) return;
+      const components = await this.barConsumptionService.componentsFor(restaurantId, [menuItem]);
+      for (const component of components.get(menuItem.id) ?? []) {
+        await this.cashierStockService.reserveForOrderItem({
+          restaurantId,
+          cashierId,
+          tableId,
+          stockItemId: component.stockItemId,
+          quantity: dto.quantity * component.quantity,
+        });
+      }
     } catch (error) {
       this.logger.error(`Dotation non mise à jour pour la table ${tableId}`, error as Error);
     }

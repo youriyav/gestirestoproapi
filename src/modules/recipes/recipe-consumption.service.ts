@@ -10,7 +10,8 @@ import { StockMovement } from '../stock/entities/stock-movement.entity';
 import { StockItem } from '../stock/entities/stock-item.entity';
 import { AlertCandidate, StockService } from '../stock/stock.service';
 import { StockMovementType } from '@shared/enums/stock-movement-type';
-import { convertQuantity, roundQuantity } from '@shared/utils/units';
+import { roundQuantity, toStockQuantity } from '@shared/utils/units';
+import { StockItemKind } from '@shared/enums/stock-item-kind';
 
 /** Net encore « ouvert » d'un produit pour un plat sur une table. */
 interface OpenConsumption {
@@ -30,7 +31,7 @@ export function orderedAtFromClientId(clientId: string): Date | null {
 }
 
 /**
- * Sorties de stock des recettes. Les ingrédients sortent du stock central dès
+ * Sorties de stock central des recettes (ingrédients de cuisine). Les ingrédients sortent du stock central dès
  * que le plat est ajouté à la table, reviennent s'il est retiré ou la table
  * vidée, et le paiement ne décompte que ce qui ne l'a pas déjà été. Le stock
  * peut devenir négatif : rien n'est jamais bloqué.
@@ -165,7 +166,9 @@ export class RecipeConsumptionService {
     const alerts: AlertCandidate[] = [];
     for (const line of [...recipe].sort((a, b) => a.stockItemId.localeCompare(b.stockItemId))) {
       if (!line.stockItem) continue; // produit supprimé
-      const perPortion = convertQuantity(line.quantity, line.unit, line.stockItem.unit);
+      // Bouteille ou soda du bar : il sort de la dotation du caissier (BarConsumptionService).
+      if (line.stockItem.kind === StockItemKind.FINISHED) continue;
+      const perPortion = toStockQuantity(line.quantity, line.unit, line.stockItem);
       if (perPortion === null) {
         this.logger.warn(`Recette ${menuItemId} : unité « ${line.unit} » incompatible, ligne ignorée`);
         continue;

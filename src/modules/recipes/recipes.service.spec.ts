@@ -27,25 +27,20 @@ function build({
 }
 
 describe('RecipesService', () => {
-  it('liste les plats de cuisine et non classés, pas les boissons', async () => {
-    const bar = { name: 'Bar' };
-    const cuisine = { name: 'Cuisine' };
+  it('liste les plats et cocktails, pas les articles reliés à un produit', async () => {
     const { service } = build({
       items: [
-        { id: 'riz', category: { department: cuisine } },
-        { id: 'pizza', category: {} },
-        { id: 'biere', category: { department: bar } },
+        { id: 'riz', category: {} },
+        { id: 'whisky-coca', category: {} },
         { id: 'jus-lie', stockItemId: 's1', category: {} },
-        // Le département du plat l'emporte sur celui de sa catégorie.
-        { id: 'cocktail', department: bar, category: { department: cuisine } },
-        { id: 'biere-avec-recette', category: { department: bar } },
+        { id: 'lie-avec-recette', stockItemId: 's1', category: {} },
       ],
-      ingredients: [{ menuItemId: 'biere-avec-recette', stockItem: null }],
+      ingredients: [{ menuItemId: 'lie-avec-recette', stockItem: null }],
     });
 
     const ids = (await service.findAll()).map((recipe) => recipe.menuItemId);
 
-    expect(ids).toEqual(['riz', 'pizza', 'biere-avec-recette']);
+    expect(ids).toEqual(['riz', 'whisky-coca', 'lie-avec-recette']);
   });
 
   const poulet = {
@@ -84,13 +79,15 @@ describe('RecipesService', () => {
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  it('refuse un produit fini comme ingrédient', async () => {
+  it('refuse une dose incompatible avec une bouteille', async () => {
     const { service, transaction } = build({
-      stockItems: [{ id: 's1', name: 'Castel', unit: 'u', kind: StockItemKind.FINISHED }],
+      stockItems: [
+        { id: 's1', name: 'Chivas', unit: 'bouteille', containerVolumeCl: 70, kind: StockItemKind.FINISHED },
+      ],
     });
 
     await expect(
-      service.replace('plat', { ingredients: [{ stockItemId: 's1', quantity: 1, unit: 'u' }] }),
+      service.replace('plat', { ingredients: [{ stockItemId: 's1', quantity: 1, unit: 'g' }] }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(transaction).not.toHaveBeenCalled();
   });

@@ -170,7 +170,7 @@ export class MailService {
    */
   async sendLowStockAlert(
     email: string,
-    params: { itemName: string; quantityOnHand: number; unit: string; alertThreshold: number },
+    params: { itemName: string; quantityLabel: string; thresholdLabel: string },
   ): Promise<void> {
     await this.enqueueMail({
       to: email,
@@ -178,9 +178,8 @@ export class MailService {
       template: 'low-stock-alert',
       params: {
         itemName: params.itemName,
-        quantityOnHand: String(params.quantityOnHand),
-        unit: params.unit,
-        alertThreshold: String(params.alertThreshold),
+        quantityLabel: params.quantityLabel,
+        thresholdLabel: params.thresholdLabel,
       },
     });
 
