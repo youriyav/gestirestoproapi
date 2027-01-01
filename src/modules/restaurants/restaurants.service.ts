@@ -12,6 +12,7 @@ import { BaseService } from '@shared/services/base.service';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { MinioService } from '@modules/storage/minio.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
+import { ServingMeasuresService } from '@modules/stock/serving-measures.service';
 import { User } from '@modules/users/users.entity';
 import { Emplacement } from '@modules/emplacements/entities/emplacement.entity';
 import { generateAccessCode } from '@modules/users/users.service';
@@ -61,6 +62,7 @@ export class RestaurantsService extends BaseService<Restaurant> {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly departmentsService: DepartmentsService,
+    private readonly servingMeasuresService: ServingMeasuresService,
   ) {
     super(restaurantRepository);
   }
@@ -145,6 +147,7 @@ export class RestaurantsService extends BaseService<Restaurant> {
           .getRepository(Restaurant)
           .save({ ...restaurantData, slug });
         await this.departmentsService.createDefaults(manager, restaurant.id);
+        await this.servingMeasuresService.createDefaults(manager, restaurant.id);
         return restaurant;
       });
     }
@@ -153,6 +156,7 @@ export class RestaurantsService extends BaseService<Restaurant> {
       await this.assertOwnerContactAvailable(manager, owner);
       const restaurant = await manager.getRepository(Restaurant).save({ ...restaurantData, slug });
       await this.departmentsService.createDefaults(manager, restaurant.id);
+      await this.servingMeasuresService.createDefaults(manager, restaurant.id);
       const savedOwner = await this.createOwner(manager, restaurant.id, owner);
       return {
         ...restaurant,

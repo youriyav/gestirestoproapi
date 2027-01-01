@@ -5,7 +5,7 @@ import { StockCount } from './entities/stock-count.entity';
 import { StockCountLine } from './entities/stock-count-line.entity';
 import { StockItem } from './entities/stock-item.entity';
 import { CreateStockCountDto } from './dto/create-stock-count.dto';
-import { AlertCandidate, StockService } from './stock.service';
+import { AlertCandidate, StockService, withServingMeasure } from './stock.service';
 import { StockMovementType } from '@shared/enums/stock-movement-type';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { quantityTolerance, roundQuantity } from '@shared/utils/units';
@@ -81,7 +81,7 @@ export class StockCountService {
   async findAll(): Promise<StockCount[]> {
     const counts = await this.countRepository.find({
       where: { restaurantId: this.tenantContext.getRestaurantIdOrThrow() },
-      relations: ['lines', 'lines.stockItem', 'createdByUser'],
+      relations: ['lines', 'lines.stockItem', 'lines.stockItem.servingMeasure', 'createdByUser'],
       // Un produit supprimé depuis reste nommé dans l'historique.
       withDeleted: true,
       order: { createdAt: 'DESC' },
@@ -89,6 +89,9 @@ export class StockCountService {
     });
 
     return counts.map((count) => {
+      for (const line of count.lines ?? []) {
+        if (line.stockItem) line.stockItem = withServingMeasure(line.stockItem);
+      }
       if (count.createdByUser) {
         count.createdByUser = {
           id: count.createdByUser.id,

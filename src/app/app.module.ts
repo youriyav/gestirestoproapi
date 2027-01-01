@@ -47,6 +47,7 @@ import { StockItem } from 'src/modules/stock/entities/stock-item.entity';
 import { StockMovement } from 'src/modules/stock/entities/stock-movement.entity';
 import { CashierStock } from 'src/modules/stock/entities/cashier-stock.entity';
 import { CashierStockMovement } from 'src/modules/stock/entities/cashier-stock-movement.entity';
+import { ServingMeasure } from 'src/modules/stock/entities/serving-measure.entity';
 import { ExpensesModule } from 'src/modules/expenses/expenses.module';
 import { Expense } from 'src/modules/expenses/entities/expense.entity';
 import { DepartmentsModule } from 'src/modules/departments/departments.module';
@@ -124,6 +125,7 @@ import { TenantContextGuard } from '@shared/tenant-context/guards/tenant-context
             StockMovement,
             CashierStock,
             CashierStockMovement,
+            ServingMeasure,
             Expense,
             Department,
             RecipeIngredient,

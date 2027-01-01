@@ -4,8 +4,15 @@ import { DataSource, EntityManager, FindOptionsWhere, MoreThanOrEqual, Repositor
 import { StockItem } from './entities/stock-item.entity';
 import { StockMovement } from './entities/stock-movement.entity';
 import { CashierStock } from './entities/cashier-stock.entity';
+import { ServingMeasure } from './entities/serving-measure.entity';
 import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
-import { formatStockQuantity, StockUnitInfo, toStockQuantity } from '@shared/utils/units';
+import {
+  formatStockQuantity,
+  roundQuantity,
+  StockUnitInfo,
+  toStockQuantity,
+  wholeMeasures,
+} from '@shared/utils/units';
 import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { CreateStockItemDto } from './dto/create-stock-item.dto';
 import { UpdateStockItemDto } from './dto/update-stock-item.dto';
@@ -22,6 +29,23 @@ export interface AlertCandidate {
   crossedBelowThreshold: boolean;
 }
 
+/** La mesure d'une bouteille, avec le nombre de mesures qu'elle donne. */
+export type ServingMeasureInfo = Pick<ServingMeasure, 'id' | 'name' | 'volumeCl'> & { perBottle: number };
+
+export function servingMeasureInfo(
+  item: Pick<StockItem, 'containerVolumeCl' | 'servingsPerBottle'>,
+  measure?: ServingMeasure | null,
+): ServingMeasureInfo | null {
+  if (!measure || !item.containerVolumeCl) return null;
+  const perBottle = item.servingsPerBottle ?? roundQuantity(item.containerVolumeCl / measure.volumeCl);
+  return { id: measure.id, name: measure.name, volumeCl: measure.volumeCl, perBottle };
+}
+
+/** Remplace la relation chargée par la mesure telle que les écrans la lisent. */
+export function withServingMeasure<T extends StockItem>(item: T): T {
+  return { ...item, servingMeasure: servingMeasureInfo(item, item.servingMeasure) } as T;
+}
+
 /** Longest level history the chart may ask for. */
 const MAX_LEVEL_RANGE_DAYS = 92;
 
@@ -35,6 +59,7 @@ const OUTGOING_MOVEMENTS = new Set([
 export interface StockLevels {
   unit: string;
   containerVolumeCl: number | null;
+  servingMeasure: ServingMeasureInfo | null;
   alertThreshold: number;
   quantityOnHand: number;
   // Signed quantities, oldest first: the past level is rebuilt from today's.
@@ -63,20 +88,28 @@ export class StockService extends TenantScopedBaseService<StockItem> {
   }
 
   async findAll(): Promise<(StockItem & { belowThreshold: boolean })[]> {
-    const items = await this.findAllScoped(undefined, { order: { name: 'ASC' } });
-    return items.map((item) => ({ ...item, belowThreshold: item.quantityOnHand < item.alertThreshold }));
+    const items = await this.findAllScoped(undefined, {
+      order: { name: 'ASC' },
+      relations: ['servingMeasure'],
+    });
+    return items.map((item) => ({
+      ...withServingMeasure(item),
+      belowThreshold: item.quantityOnHand < item.alertThreshold,
+    }));
   }
 
   /** Column-to-column comparison — findAllScoped's plain `where` object can't express this. */
   async findLowStock(): Promise<StockItem[]> {
-    return this.stockItemRepository
+    const items = await this.stockItemRepository
       .createQueryBuilder('item')
+      .leftJoinAndSelect('item.servingMeasure', 'measure')
       .where('item.restaurantId = :restaurantId', {
         restaurantId: this.tenantContext.getRestaurantIdOrThrow(),
       })
       .andWhere('item.quantityOnHand < item.alertThreshold')
       .orderBy('item.name', 'ASC')
       .getMany();
+    return items.map(withServingMeasure);
   }
 
   /** Movement history for one stock item, most recent first — 404s if it's not this tenant's. */
@@ -122,6 +155,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     return {
       unit: item.unit,
       containerVolumeCl: item.containerVolumeCl ?? null,
+      servingMeasure: servingMeasureInfo(item, await this.measureOf(item)),
       alertThreshold: item.alertThreshold,
       quantityOnHand: item.quantityOnHand,
       movements: movements.map((m) => ({
@@ -133,7 +167,17 @@ export class StockService extends TenantScopedBaseService<StockItem> {
 
   async create(dto: CreateStockItemDto): Promise<StockItem> {
     if (dto.containerVolumeCl) this.assertCanHaveVolume(dto.kind ?? StockItemKind.FINISHED);
+    if (dto.servingMeasureId) {
+      await this.assertMeasureFits(
+        dto.servingMeasureId,
+        this.tenantContext.getRestaurantIdOrThrow(),
+        dto.containerVolumeCl,
+      );
+    }
+    this.assertMeasureForServings(dto.servingsPerBottle, dto.servingMeasureId);
     return this.saveScoped({
+      servingMeasureId: dto.servingMeasureId ?? null,
+      servingsPerBottle: dto.servingsPerBottle ?? null,
       name: dto.name,
       unit: dto.unit,
       kind: dto.kind ?? StockItemKind.FINISHED,
@@ -145,7 +189,11 @@ export class StockService extends TenantScopedBaseService<StockItem> {
 
   async update(id: string, dto: UpdateStockItemDto): Promise<StockItem> {
     const touchesRules =
-      dto.unit !== undefined || dto.kind !== undefined || dto.containerVolumeCl !== undefined;
+      dto.unit !== undefined ||
+      dto.kind !== undefined ||
+      dto.containerVolumeCl !== undefined ||
+      dto.servingMeasureId !== undefined ||
+      dto.servingsPerBottle !== undefined;
     if (!touchesRules) return this.updateScoped(id, dto);
 
     const item = await this.findOneScopedOrFail(id);
@@ -158,16 +206,105 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       await this.assertUnitFitsRecipes(item, { unit: dto.unit ?? item.unit, containerVolumeCl: volume });
     }
     if (volumeChanged && !volume) await this.assertNoServing(id);
+    if (dto.servingMeasureId) await this.assertMeasureFits(dto.servingMeasureId, item.restaurantId, volume);
 
-    const updated = await this.updateScoped(id, dto);
-    if (volumeChanged && volume) {
-      // Les articles vendus en dose suivent la nouvelle contenance.
-      await this.dataSource.query(
-        'UPDATE "menu_items" SET "stock_quantity_per_sale" = ROUND("stock_serving_cl" / $2, 6) WHERE "stock_item_id" = $1 AND "stock_serving_cl" IS NOT NULL',
-        [id, volume],
-      );
+    // Sans contenance, plus de mesure ; une autre mesure n'hérite pas du nombre de l'ancienne.
+    const measureId =
+      volumeChanged && !volume
+        ? null
+        : dto.servingMeasureId !== undefined
+          ? dto.servingMeasureId
+          : (item.servingMeasureId ?? null);
+    this.assertMeasureForServings(dto.servingsPerBottle, measureId);
+    const measureChanged = measureId !== (item.servingMeasureId ?? null);
+    const perBottle = !measureId
+      ? null
+      : dto.servingsPerBottle !== undefined
+        ? dto.servingsPerBottle
+        : measureChanged
+          ? null
+          : (item.servingsPerBottle ?? null);
+    const perBottleChanged = perBottle !== (item.servingsPerBottle ?? null);
+
+    const changes = {
+      ...dto,
+      ...(measureChanged ? { servingMeasureId: measureId } : {}),
+      ...(perBottleChanged ? { servingsPerBottle: perBottle } : {}),
+    };
+    const updated = await this.updateScoped(id, changes);
+    if (volume && (volumeChanged || measureChanged || perBottleChanged)) {
+      await this.updateServings(item, { volume, measureId, perBottle });
     }
     return updated;
+  }
+
+  /**
+   * Les articles vendus en dose suivent la bouteille : « 1 shot » reste 1 shot
+   * avec la nouvelle fraction, une autre dose garde ses cl.
+   */
+  private async updateServings(
+    before: StockItem,
+    next: { volume: number; measureId: string | null; perBottle: number | null },
+  ): Promise<void> {
+    const dishes: { id: string; stock_serving_cl: string }[] = await this.dataSource.query(
+      'SELECT "id", "stock_serving_cl" FROM "menu_items" WHERE "stock_item_id" = $1 AND "stock_serving_cl" IS NOT NULL',
+      [before.id],
+    );
+    if (dishes.length === 0) return;
+    // Volume de la mesure qu'on quitte, sinon de celle qu'on choisit (« Shot 4 cl » → 1 shot).
+    const measure = await this.measureOf({
+      ...before,
+      servingMeasureId: before.servingMeasureId ?? next.measureId,
+    });
+    for (const dish of dishes) {
+      let cl = Number(dish.stock_serving_cl);
+      let count: number | null = null;
+      if (next.perBottle) {
+        if (before.servingsPerBottle && before.containerVolumeCl) {
+          count = wholeMeasures(cl, before.containerVolumeCl, before.servingsPerBottle);
+        }
+        if (count === null && cl === measure?.volumeCl) count = 1;
+      }
+      let quantity = roundQuantity(cl / next.volume);
+      if (count !== null && next.perBottle) {
+        cl = Math.round(((count * next.volume) / next.perBottle) * 100) / 100;
+        quantity = roundQuantity(count / next.perBottle);
+      }
+      await this.dataSource.query(
+        'UPDATE "menu_items" SET "stock_serving_cl" = $2, "stock_quantity_per_sale" = $3 WHERE "id" = $1',
+        [dish.id, cl, quantity],
+      );
+    }
+  }
+
+  private assertMeasureForServings(
+    perBottle: number | null | undefined,
+    measureId: string | null | undefined,
+  ): void {
+    if (perBottle && !measureId) {
+      throw new BadRequestException('Choisissez la mesure de détail avant son nombre par bouteille.');
+    }
+  }
+
+  private async assertMeasureFits(
+    measureId: string,
+    restaurantId: string,
+    volume: number | null | undefined,
+  ): Promise<void> {
+    if (!volume) {
+      throw new BadRequestException("Une mesure de détail demande la contenance de la bouteille.");
+    }
+    const measure = await this.dataSource
+      .getRepository(ServingMeasure)
+      .findOne({ where: { id: measureId, restaurantId } });
+    if (!measure) throw new BadRequestException('Mesure de détail introuvable.');
+  }
+
+  private async measureOf(item: StockItem): Promise<ServingMeasure | null> {
+    if (!item.servingMeasureId) return null;
+    return this.dataSource
+      .getRepository(ServingMeasure)
+      .findOne({ where: { id: item.servingMeasureId, restaurantId: item.restaurantId } });
   }
 
   private assertCanHaveVolume(kind: StockItemKind): void {
@@ -395,10 +532,14 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       const owner = owners[0];
       if (!owner?.email) continue; // no owner user found for this restaurant — skip, never fail the caller
 
+      const unitInfo = {
+        ...alert.stockItem,
+        servingMeasure: servingMeasureInfo(alert.stockItem, await this.measureOf(alert.stockItem)),
+      };
       await this.mailService.sendLowStockAlert(owner.email, {
         itemName: alert.stockItem.name,
-        quantityLabel: formatStockQuantity(alert.stockItem.quantityOnHand, alert.stockItem),
-        thresholdLabel: formatStockQuantity(alert.stockItem.alertThreshold, alert.stockItem),
+        quantityLabel: formatStockQuantity(alert.stockItem.quantityOnHand, unitInfo),
+        thresholdLabel: formatStockQuantity(alert.stockItem.alertThreshold, unitInfo),
       });
     }
   }

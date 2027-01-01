@@ -1,4 +1,4 @@
-import { convertQuantity } from './units';
+import { convertQuantity, formatStockQuantity, roundQuantity, wholeMeasures } from './units';
 
 describe('convertQuantity', () => {
   it('convertit dans la même famille', () => {
@@ -11,5 +11,36 @@ describe('convertQuantity', () => {
     expect(convertQuantity(2, 'Pièce', 'pièce')).toBe(2);
     expect(convertQuantity(1, 'g', 'L')).toBeNull();
     expect(convertQuantity(1, 'g', 'sachet')).toBeNull();
+  });
+});
+
+describe('formatStockQuantity avec une mesure de détail', () => {
+  const whisky = { unit: 'bouteille', containerVolumeCl: 70, servingMeasure: { name: 'Shot', perBottle: 18 } };
+
+  it('compte tout le stock en mesures', () => {
+    expect(formatStockQuantity(1, whisky)).toBe('18 Shot');
+    expect(formatStockQuantity(2, whisky)).toBe('36 Shot');
+    expect(formatStockQuantity(0.944444, whisky)).toBe('17 Shot');
+  });
+
+  it('18 ventes d\'un shot vident la bouteille', () => {
+    let quantity = 1;
+    for (let i = 0; i < 18; i++) quantity = roundQuantity(quantity - roundQuantity(1 / 18));
+    expect(formatStockQuantity(quantity, whisky)).toBe('0 Shot');
+  });
+
+  it('reste en bouteilles + cl sans mesure', () => {
+    expect(formatStockQuantity(1 + 45 / 70, { unit: 'bouteille', containerVolumeCl: 70 })).toBe('1 bt + 45 cl');
+  });
+});
+
+describe('wholeMeasures', () => {
+  it('reconnaît une dose arrondie à 2 décimales', () => {
+    expect(wholeMeasures(3.89, 70, 18)).toBe(1);
+    expect(wholeMeasures(7.78, 70, 18)).toBe(2);
+  });
+
+  it('laisse une autre dose en cl', () => {
+    expect(wholeMeasures(4, 70, 18)).toBeNull();
   });
 });

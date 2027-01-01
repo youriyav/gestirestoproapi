@@ -4,7 +4,14 @@ import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { CashierStock } from './entities/cashier-stock.entity';
 import { CashierStockMovement } from './entities/cashier-stock-movement.entity';
 import { StockItem } from './entities/stock-item.entity';
-import { AlertCandidate, StockDeduction, StockService } from './stock.service';
+import {
+  AlertCandidate,
+  ServingMeasureInfo,
+  servingMeasureInfo,
+  StockDeduction,
+  StockService,
+  withServingMeasure,
+} from './stock.service';
 import {
   CashierAllocationDto,
   CashierResetAllDto,
@@ -26,6 +33,7 @@ export interface CashierBalance {
   name: string;
   unit: string;
   containerVolumeCl: number | null;
+  servingMeasure: ServingMeasureInfo | null;
   /** Restante : solde actuel. */
   quantity: number;
   /** Coût d'achat unitaire du produit (null si non renseigné). */
@@ -429,7 +437,7 @@ export class CashierStockService {
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
     const rows = await this.balanceRepository.find({
       where: { restaurantId, ...(cashierId ? { cashierId } : {}) },
-      relations: ['stockItem', 'cashier'],
+      relations: ['stockItem', 'stockItem.servingMeasure', 'cashier'],
     });
     const sold = await this.soldSince(restaurantId, from ?? startOfToday(), cashierId);
     return rows
@@ -455,12 +463,16 @@ export class CashierStockService {
 
   async findMovements(cashierId: string, stockItemId?: string): Promise<CashierStockMovement[]> {
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
-    return this.movementRepository.find({
+    const movements = await this.movementRepository.find({
       where: { restaurantId, cashierId, ...(stockItemId ? { stockItemId } : {}) },
-      relations: ['stockItem'],
+      relations: ['stockItem', 'stockItem.servingMeasure'],
       order: { createdAt: 'DESC' },
       take: 200,
     });
+    for (const movement of movements) {
+      if (movement.stockItem) movement.stockItem = withServingMeasure(movement.stockItem);
+    }
+    return movements;
   }
 
   // ----- internes -----
@@ -469,7 +481,7 @@ export class CashierStockService {
     const restaurantId = this.tenantContext.getRestaurantIdOrThrow();
     const row = await this.balanceRepository.findOneOrFail({
       where: { restaurantId, cashierId, stockItemId },
-      relations: ['stockItem', 'cashier'],
+      relations: ['stockItem', 'stockItem.servingMeasure', 'cashier'],
     });
     return this.toBalance(row);
   }
@@ -483,6 +495,7 @@ export class CashierStockService {
       name: row.stockItem.name,
       unit: row.stockItem.unit,
       containerVolumeCl: row.stockItem.containerVolumeCl ?? null,
+      servingMeasure: servingMeasureInfo(row.stockItem, row.stockItem.servingMeasure),
       quantity: row.quantity,
       costPerUnit,
       soldQuantity,

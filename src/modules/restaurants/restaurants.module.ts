@@ -1,4 +1,5 @@
 import { DepartmentsModule } from '../departments/departments.module';
+import { StockModule } from '@modules/stock/stock.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -29,6 +30,7 @@ import { StorageModule } from '@modules/storage/storage.module';
     StorageModule,
     ThrottlerModule,
     DepartmentsModule,
+    StockModule,
   ],
   controllers: [RestaurantsController, PublicMenuController, PublicRestaurantController, TicketSettingsController],
   providers: [RestaurantsService, TicketSettingsService, SlugTenantResolverGuard],

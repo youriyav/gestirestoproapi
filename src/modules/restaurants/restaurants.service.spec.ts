@@ -6,6 +6,7 @@ import { RestaurantsService } from './restaurants.service';
 import { Restaurant, RESTAURANT_PLAN, RESTAURANT_STATUS } from './entities/restaurant.entity';
 import { MinioService } from '@modules/storage/minio.service';
 import { DepartmentsService } from '@modules/departments/departments.service';
+import { ServingMeasuresService } from '@modules/stock/serving-measures.service';
 import { User } from '@modules/users/users.entity';
 import { USER_ROLES } from '@shared/enums/user-roles';
 import { RESTAURANT_LOGO_UPLOAD_PATH } from './restaurants.constants';
@@ -50,6 +51,7 @@ describe('RestaurantsService', () => {
         { provide: MinioService, useValue: { uploadFile: jest.fn(), deleteFile: jest.fn() } },
         { provide: getDataSourceToken(), useValue: dataSource },
         { provide: DepartmentsService, useValue: departmentsService },
+        { provide: ServingMeasuresService, useValue: { createDefaults: jest.fn() } },
       ],
     }).compile();
 

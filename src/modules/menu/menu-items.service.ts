@@ -14,7 +14,7 @@ import { StockService } from '@modules/stock/stock.service';
 import { StockItem } from '@modules/stock/entities/stock-item.entity';
 import { BarConsumptionService } from '@modules/stock/bar-consumption.service';
 import { StockDeduction } from '@modules/stock/stock.service';
-import { roundQuantity } from '@shared/utils/units';
+import { roundQuantity, wholeMeasures } from '@shared/utils/units';
 import { StockItemKind } from '@shared/enums/stock-item-kind';
 import { MENU_IMAGE_UPLOAD_PATH } from './menu.constants';
 import { CatalogPrice, MenuPlacement, MenusService } from './menus.service';
@@ -237,7 +237,10 @@ export class MenuItemsService extends TenantScopedBaseService<MenuItem> {
         'Pour vendre en dose, reliez une bouteille dont la contenance est renseignée (page Stock).',
       );
     }
-    return roundQuantity(servingCl / stockItem.containerVolumeCl);
+    // Bouteille comptée en mesures : « 1 shot » sort exactement 1/18, pas 3,89/70.
+    const perBottle = stockItem.servingMeasureId ? stockItem.servingsPerBottle : null;
+    const count = perBottle ? wholeMeasures(servingCl, stockItem.containerVolumeCl, perBottle) : null;
+    return roundQuantity(count ? count / perBottle! : servingCl / stockItem.containerVolumeCl);
   }
 
   /**

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { StockItemKind } from '@shared/enums/stock-item-kind';
 
 // Deliberately no `quantityOnHand` field: every stock item is created at 0
@@ -47,4 +47,23 @@ export class CreateStockItemDto {
   @IsNumber()
   @Min(1)
   containerVolumeCl?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'Serving measure the bottle is entered and shown in (null = cl). Needs containerVolumeCl.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsUUID()
+  servingMeasureId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Servings of the measure one bottle gives (18 shots). Needs servingMeasureId.',
+    example: 18,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.5)
+  @Max(1000)
+  servingsPerBottle?: number | null;
 }

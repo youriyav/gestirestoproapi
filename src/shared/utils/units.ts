@@ -39,6 +39,22 @@ export interface StockUnitInfo {
   containerVolumeCl?: number | null;
 }
 
+/** Pour l'affichage : la mesure de détail de la bouteille ; absente = cl. */
+export interface StockLabelInfo extends StockUnitInfo {
+  servingMeasure?: { name: string; perBottle: number } | null;
+}
+
+/**
+ * Nombre de mesures (entier ou demi) que représente une dose en cl d'une
+ * bouteille de `perBottle` mesures, ou null. La dose est enregistrée à 2
+ * décimales : 3,89 cl de 70 cl à 18 shots, c'est 1 shot.
+ */
+export function wholeMeasures(servingCl: number, volumeCl: number, perBottle: number): number | null {
+  const count = Math.round(((servingCl * perBottle) / volumeCl) * 2) / 2;
+  if (count <= 0) return null;
+  return Math.abs(servingCl - (count * volumeCl) / perBottle) <= 0.005 + 1e-9 ? count : null;
+}
+
 /**
  * Convertit une quantité saisie (recette) dans l'unité de comptage du produit :
  * « 4 cl » d'une bouteille de 70 cl vaut 0,057143 bouteille. Null si incompatible.
@@ -56,10 +72,13 @@ export function quantityTolerance(stock: StockUnitInfo): number {
   return stock.containerVolumeCl ? 0.5 / stock.containerVolumeCl : 1e-5;
 }
 
-/** « 3 bt + 45 cl » pour un produit à contenance, « 2.5 kg » sinon. */
-export function formatStockQuantity(quantity: number, stock: StockUnitInfo): string {
+/** « 3 bt + 45 cl » (ou « 59 Shot » avec une mesure) pour un produit à contenance, « 2.5 kg » sinon. */
+export function formatStockQuantity(quantity: number, stock: StockLabelInfo): string {
   const volume = stock.containerVolumeCl;
   if (!volume) return `${quantity} ${stock.unit}`;
+  const measure = stock.servingMeasure;
+  // Bouteille détaillée : tout se compte en mesures (« 17 Shot »).
+  if (measure) return `${Math.round(quantity * measure.perBottle * 100) / 100} ${measure.name}`;
   const totalCl = Math.round(Math.abs(quantity) * volume * 10) / 10;
   const bottles = Math.floor(totalCl / volume);
   const rest = Math.round((totalCl - bottles * volume) * 10) / 10;

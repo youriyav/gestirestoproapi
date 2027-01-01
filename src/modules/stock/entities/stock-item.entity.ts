@@ -2,6 +2,7 @@ import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../../shared/entities/base.entity';
 import { Restaurant } from '../../restaurants/entities/restaurant.entity';
 import { StockItemKind } from '../../../shared/enums/stock-item-kind';
+import { ServingMeasure } from './serving-measure.entity';
 import { decimalTransformer } from '../../../shared/utils/decimal.transformer';
 
 @Entity({ name: 'stock_items' })
@@ -66,4 +67,24 @@ export class StockItem extends BaseEntity {
     transformer: decimalTransformer,
   })
   containerVolumeCl?: number | null;
+
+  // Mesure dans laquelle la bouteille se saisit et s'affiche ; null = cl.
+  // Relation jamais `eager` : les mouvements verrouillent la ligne (FOR UPDATE).
+  @Column({ name: 'serving_measure_id', type: 'uuid', nullable: true })
+  servingMeasureId?: string | null;
+
+  // Mesures que donne une bouteille (18 shots) ; null = contenance ÷ volume de la mesure.
+  @Column({
+    name: 'servings_per_bottle',
+    type: 'decimal',
+    precision: 8,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  servingsPerBottle?: number | null;
+
+  @ManyToOne(() => ServingMeasure, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'serving_measure_id' })
+  servingMeasure?: ServingMeasure | null;
 }
