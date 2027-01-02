@@ -22,6 +22,7 @@ import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.ser
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { UsersService } from '@modules/users/users.service';
 import { MailService } from '@modules/mail/mail.service';
+import { DepartmentsService } from '@modules/departments/departments.service';
 import { USER_ROLES } from '@shared/enums/user-roles';
 
 export interface AlertCandidate {
@@ -82,6 +83,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     private readonly dataSource: DataSource,
     private readonly usersService: UsersService,
     private readonly mailService: MailService,
+    private readonly departmentsService: DepartmentsService,
     tenantContext: TenantContextService,
   ) {
     super(stockItemRepository, tenantContext);
@@ -175,7 +177,9 @@ export class StockService extends TenantScopedBaseService<StockItem> {
       );
     }
     this.assertMeasureForServings(dto.servingsPerBottle, dto.servingMeasureId);
+    if (dto.departmentId) await this.departmentsService.assertBelongsToRestaurant(dto.departmentId);
     return this.saveScoped({
+      departmentId: dto.departmentId ?? null,
       servingMeasureId: dto.servingMeasureId ?? null,
       servingsPerBottle: dto.servingsPerBottle ?? null,
       name: dto.name,
@@ -188,6 +192,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
   }
 
   async update(id: string, dto: UpdateStockItemDto): Promise<StockItem> {
+    if (dto.departmentId) await this.departmentsService.assertBelongsToRestaurant(dto.departmentId);
     const touchesRules =
       dto.unit !== undefined ||
       dto.kind !== undefined ||

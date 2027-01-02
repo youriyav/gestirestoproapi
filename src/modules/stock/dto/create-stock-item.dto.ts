@@ -66,4 +66,9 @@ export class CreateStockItemDto {
   @Min(0.5)
   @Max(1000)
   servingsPerBottle?: number | null;
+
+  @ApiPropertyOptional({ description: 'Department (Cuisine, Bar…) of the item', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  departmentId?: string | null;
 }

@@ -16,6 +16,7 @@ import { ServingMeasuresController } from './serving-measures.controller';
 import { ServingMeasuresService } from './serving-measures.service';
 import { UsersModule } from '@modules/users/users.module';
 import { MailModule } from '@modules/mail/mail.module';
+import { DepartmentsModule } from '@modules/departments/departments.module';
 import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
 import { RecipePortion } from '../recipes/entities/recipe-portion.entity';
 import { BarConsumptionService } from './bar-consumption.service';
@@ -34,6 +35,7 @@ import { BarConsumptionService } from './bar-consumption.service';
     ]),
     UsersModule,
     MailModule,
+    DepartmentsModule,
   ],
   controllers: [StockController, CashierStockController, StockCountController, ServingMeasuresController],
   providers: [StockService, CashierStockService, StockCountService, BarConsumptionService, ServingMeasuresService],

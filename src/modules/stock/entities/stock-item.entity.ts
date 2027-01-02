@@ -3,6 +3,7 @@ import { BaseEntity } from '../../../shared/entities/base.entity';
 import { Restaurant } from '../../restaurants/entities/restaurant.entity';
 import { StockItemKind } from '../../../shared/enums/stock-item-kind';
 import { ServingMeasure } from './serving-measure.entity';
+import { Department } from '../../departments/entities/department.entity';
 import { decimalTransformer } from '../../../shared/utils/decimal.transformer';
 
 @Entity({ name: 'stock_items' })
@@ -87,4 +88,12 @@ export class StockItem extends BaseEntity {
   @ManyToOne(() => ServingMeasure, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'serving_measure_id' })
   servingMeasure?: ServingMeasure | null;
+
+  // Cuisine, Bar… : pour filtrer le stock. Facultatif.
+  @Column({ name: 'department_id', type: 'uuid', nullable: true })
+  departmentId?: string | null;
+
+  @ManyToOne(() => Department, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'department_id' })
+  department?: Department | null;
 }

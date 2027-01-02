@@ -10,6 +10,7 @@ import { StockMovementType } from '@shared/enums/stock-movement-type';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 import { UsersService } from '../users/users.service';
 import { MailService } from '../mail/mail.service';
+import { DepartmentsService } from '../departments/departments.service';
 
 type MockRepository<T = any> = Partial<Record<keyof Repository<T>, jest.Mock>>;
 
@@ -68,6 +69,7 @@ describe('StockService — applyMovement sign convention (via recordMovement)', 
         { provide: getDataSourceToken(), useValue: dataSource },
         { provide: UsersService, useValue: usersService },
         { provide: MailService, useValue: mailService },
+        { provide: DepartmentsService, useValue: {} },
         {
           provide: TenantContextService,
           useValue: { getRestaurantIdOrThrow: jest.fn().mockReturnValue(RESTAURANT_A), getUserId: jest.fn() },
@@ -148,6 +150,7 @@ describe('StockService — remove', () => {
         { provide: getDataSourceToken(), useValue: { transaction: (cb: (m: unknown) => unknown) => cb(manager) } },
         { provide: UsersService, useValue: {} },
         { provide: MailService, useValue: {} },
+        { provide: DepartmentsService, useValue: {} },
         { provide: TenantContextService, useValue: { getRestaurantIdOrThrow: () => RESTAURANT_A } },
       ],
     }).compile();
@@ -187,6 +190,7 @@ describe('StockService — findOrCreateByName', () => {
         { provide: getDataSourceToken(), useValue: {} },
         { provide: UsersService, useValue: {} },
         { provide: MailService, useValue: {} },
+        { provide: DepartmentsService, useValue: {} },
         { provide: TenantContextService, useValue: { getRestaurantIdOrThrow: () => RESTAURANT_A } },
       ],
     }).compile();

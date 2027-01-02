@@ -31,7 +31,7 @@ export class DepartmentsController {
 
   @Get()
   @RequirePermission(['menu', 'view'], ['inventory', 'view'], ['table', 'view'], ['bill', 'view'])
-  @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.CASHIER, USER_ROLES.SERVER)
+  @Roles(USER_ROLES.SUPER_ADMIN, USER_ROLES.OWNER, USER_ROLES.CASHIER, USER_ROLES.SERVER, USER_ROLES.STOCK_MANAGER)
   @ApiOperation({ summary: "List the caller's restaurant's departments (Cuisine, Bar, …)" })
   @ApiResponse({ status: 200, description: 'Departments, in display order.' })
   async findAll(): Promise<CustomApiResponse<Department[]>> {

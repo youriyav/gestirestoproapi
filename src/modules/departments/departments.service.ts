@@ -2,6 +2,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Not, Repository } from 'typeorm';
 import { Department } from './entities/department.entity';
+import { StockItem } from '../stock/entities/stock-item.entity';
 import { MenuCategory } from '../menu/entities/menu-category.entity';
 import { MenuItem } from '../menu/entities/menu-item.entity';
 import { CreateDepartmentDto } from './dto/create-department.dto';
@@ -56,6 +57,7 @@ export class DepartmentsService extends TenantScopedBaseService<Department> {
         { departmentId: null },
       );
       await manager.update(MenuItem, { restaurantId, departmentId: id }, { departmentId: null });
+      await manager.update(StockItem, { restaurantId, departmentId: id }, { departmentId: null });
       await manager.softDelete(Department, { id, restaurantId });
     });
   }
