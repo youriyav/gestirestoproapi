@@ -7,7 +7,7 @@ import { MenuItem } from '../menu/entities/menu-item.entity';
 import { StockItem } from '../stock/entities/stock-item.entity';
 import { ReplaceRecipeDto } from './dto/replace-recipe.dto';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
-import { roundQuantity, toStockQuantity } from '@shared/utils/units';
+import { MEASURE_UNIT, roundQuantity, toStockQuantity } from '@shared/utils/units';
 
 export interface Recipe {
   menuItemId: string;
@@ -83,6 +83,7 @@ export class RecipesService {
     const stockItems = dto.ingredients.length
       ? await this.stockItemRepository.find({
           where: { id: In(dto.ingredients.map((line) => line.stockItemId)), restaurantId },
+          relations: ['servingMeasure'],
         })
       : [];
     const stockById = new Map(stockItems.map((stockItem) => [stockItem.id, stockItem]));
@@ -90,6 +91,9 @@ export class RecipesService {
       const stockItem = stockById.get(line.stockItemId);
       if (!stockItem) throw new NotFoundException('Produit de stock introuvable.');
       if (toStockQuantity(line.quantity, line.unit, stockItem) === null) {
+        if (line.unit === MEASURE_UNIT) {
+          throw new BadRequestException(`« ${stockItem.name} » n'a pas de mesure de détail.`);
+        }
         const tracked = stockItem.containerVolumeCl ? 'bouteilles (saisir en cl)' : stockItem.unit;
         throw new BadRequestException(
           `« ${stockItem.name} » est suivi en ${tracked} : l'unité « ${line.unit} » n'est pas compatible.`,

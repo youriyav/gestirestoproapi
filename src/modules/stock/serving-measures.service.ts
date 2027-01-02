@@ -4,6 +4,7 @@ import { EntityManager, Not, Repository } from 'typeorm';
 import { ServingMeasure } from './entities/serving-measure.entity';
 import { CreateServingMeasureDto } from './dto/create-serving-measure.dto';
 import { UpdateServingMeasureDto } from './dto/update-serving-measure.dto';
+import { MEASURE_UNIT } from '@shared/utils/units';
 import { TenantScopedBaseService } from '@shared/services/tenant-scoped-base.service';
 import { TenantContextService } from '@shared/tenant-context/tenant-context.service';
 
@@ -44,6 +45,7 @@ export class ServingMeasuresService extends TenantScopedBaseService<ServingMeasu
    */
   async remove(id: string): Promise<void> {
     await this.findOneScopedOrFail(id);
+    await this.assertNotInRecipes(id);
     await this.measureRepository.delete({ id, restaurantId: this.tenantContext.getRestaurantIdOrThrow() });
   }
 
@@ -53,6 +55,22 @@ export class ServingMeasuresService extends TenantScopedBaseService<ServingMeasu
     await repository.save(
       DEFAULT_SERVING_MEASURES.map((measure) => repository.create({ ...measure, restaurantId })),
     );
+  }
+
+  /** Sans sa mesure, une ligne « 2 shots » ne serait plus décomptée. */
+  private async assertNotInRecipes(id: string): Promise<void> {
+    const dishes: { name: string }[] = await this.measureRepository.manager.query(
+      'SELECT DISTINCT mi."name" FROM "recipe_ingredients" ri ' +
+        'JOIN "menu_items" mi ON mi."id" = ri."menu_item_id" AND mi."deletedAt" IS NULL ' +
+        'JOIN "stock_items" si ON si."id" = ri."stock_item_id" AND si."deletedAt" IS NULL ' +
+        'WHERE si."serving_measure_id" = $1 AND ri."unit" = $2 ORDER BY mi."name"',
+      [id, MEASURE_UNIT],
+    );
+    if (dishes.length > 0) {
+      throw new ConflictException(
+        `Cette mesure est utilisée dans la recette de : ${dishes.map((dish) => dish.name).join(', ')}. Changez d'abord leur unité.`,
+      );
+    }
   }
 
   private async assertNameAvailable(name: string, exceptId?: string): Promise<void> {

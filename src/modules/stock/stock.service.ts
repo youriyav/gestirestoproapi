@@ -8,6 +8,7 @@ import { ServingMeasure } from './entities/serving-measure.entity';
 import { RecipeIngredient } from '../recipes/entities/recipe-ingredient.entity';
 import {
   formatStockQuantity,
+  MEASURE_UNIT,
   roundQuantity,
   StockUnitInfo,
   toStockQuantity,
@@ -221,6 +222,7 @@ export class StockService extends TenantScopedBaseService<StockItem> {
           ? dto.servingMeasureId
           : (item.servingMeasureId ?? null);
     this.assertMeasureForServings(dto.servingsPerBottle, measureId);
+    if (item.servingMeasureId && !measureId) await this.assertMeasureNotInRecipes(item);
     const measureChanged = measureId !== (item.servingMeasureId ?? null);
     const perBottle = !measureId
       ? null
@@ -357,9 +359,26 @@ export class StockService extends TenantScopedBaseService<StockItem> {
     const lines = await this.dataSource
       .getRepository(RecipeIngredient)
       .find({ where: { restaurantId: item.restaurantId, stockItemId: item.id } });
-    if (lines.some((line) => toStockQuantity(line.quantity, line.unit, next) === null)) {
+    // Une ligne en « mesure » reste valable tant que le produit est une bouteille
+    // (le retrait de la mesure est contrôlé par assertMeasureNotInRecipes).
+    const fits = (line: RecipeIngredient) =>
+      line.unit === MEASURE_UNIT
+        ? !!next.containerVolumeCl
+        : toStockQuantity(line.quantity, line.unit, next) !== null;
+    if (!lines.every(fits)) {
       throw new BadRequestException(
         `Des recettes utilisent ce produit avec une unité incompatible avec « ${next.unit} ».`,
+      );
+    }
+  }
+
+  private async assertMeasureNotInRecipes(item: StockItem): Promise<void> {
+    const lines = await this.dataSource
+      .getRepository(RecipeIngredient)
+      .find({ where: { restaurantId: item.restaurantId, stockItemId: item.id, unit: MEASURE_UNIT } });
+    if (lines.length > 0) {
+      throw new BadRequestException(
+        'Des recettes dosent ce produit dans sa mesure de détail : changez leur unité avant de la retirer.',
       );
     }
   }

@@ -1,4 +1,4 @@
-import { convertQuantity, formatStockQuantity, roundQuantity, wholeMeasures } from './units';
+import { convertQuantity, formatStockQuantity, roundQuantity, toStockQuantity, wholeMeasures } from './units';
 
 describe('convertQuantity', () => {
   it('convertit dans la même famille', () => {
@@ -42,5 +42,21 @@ describe('wholeMeasures', () => {
 
   it('laisse une autre dose en cl', () => {
     expect(wholeMeasures(4, 70, 18)).toBeNull();
+  });
+});
+
+describe('toStockQuantity en mesure du produit', () => {
+  const bottle = { unit: 'unité', containerVolumeCl: 75, servingMeasure: { volumeCl: 4 } };
+
+  it('compte selon le nombre de mesures par bouteille', () => {
+    expect(toStockQuantity(2, 'mesure', { ...bottle, servingsPerBottle: 18 })).toBeCloseTo(2 / 18, 6);
+  });
+
+  it('à défaut, selon le volume de la mesure', () => {
+    expect(toStockQuantity(2, 'mesure', bottle)).toBeCloseTo(8 / 75, 6);
+  });
+
+  it('ne convertit plus sans mesure', () => {
+    expect(toStockQuantity(2, 'mesure', { ...bottle, servingMeasure: null })).toBeNull();
   });
 });

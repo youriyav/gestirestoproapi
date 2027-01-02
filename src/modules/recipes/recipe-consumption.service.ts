@@ -154,7 +154,7 @@ export class RecipeConsumptionService {
     const factor = portion?.factor ?? 1;
     const recipe = await manager.getRepository(RecipeIngredient).find({
       where: { restaurantId, menuItemId: portion?.baseMenuItemId ?? menuItemId },
-      relations: ['stockItem'],
+      relations: ['stockItem', 'stockItem.servingMeasure'],
     });
     if (recipe.length === 0) return [];
 

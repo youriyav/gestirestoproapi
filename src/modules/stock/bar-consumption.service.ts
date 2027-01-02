@@ -44,7 +44,7 @@ export class BarConsumptionService {
     const sourceOf = (id: string) => portionById.get(id)?.baseMenuItemId ?? id;
     const lines = await this.ingredientRepository.find({
       where: { restaurantId, menuItemId: In([...new Set(withRecipe.map(sourceOf))]) },
-      relations: ['stockItem'],
+      relations: ['stockItem', 'stockItem.servingMeasure'],
     });
 
     for (const id of withRecipe) {

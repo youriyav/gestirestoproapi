@@ -37,7 +37,13 @@ export function convertQuantity(quantity: number, from: string, to: string): num
 export interface StockUnitInfo {
   unit: string;
   containerVolumeCl?: number | null;
+  servingsPerBottle?: number | null;
+  /** Mesure de détail chargée : sans elle, une quantité en `mesure` ne se convertit pas. */
+  servingMeasure?: { volumeCl?: number; perBottle?: number } | null;
 }
+
+/** Unité de recette « la mesure du produit » (2 shots) : elle suit la mesure, même renommée. */
+export const MEASURE_UNIT = 'mesure';
 
 /** Pour l'affichage : la mesure de détail de la bouteille ; absente = cl. */
 export interface StockLabelInfo extends StockUnitInfo {
@@ -61,6 +67,13 @@ export function wholeMeasures(servingCl: number, volumeCl: number, perBottle: nu
  */
 export function toStockQuantity(quantity: number, unit: string, stock: StockUnitInfo): number | null {
   if (stock.containerVolumeCl) {
+    const measure = stock.servingMeasure;
+    if (unit === MEASURE_UNIT) {
+      if (!measure) return null;
+      const perBottle =
+        measure.perBottle ?? stock.servingsPerBottle ?? stock.containerVolumeCl / measure.volumeCl!;
+      return roundQuantity(quantity / perBottle);
+    }
     const cl = convertQuantity(quantity, unit, 'cl');
     if (cl !== null) return roundQuantity(cl / stock.containerVolumeCl);
   }
